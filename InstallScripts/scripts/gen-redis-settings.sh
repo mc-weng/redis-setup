@@ -40,10 +40,10 @@ setup_init() {
 
 setup_usage() {
     if [[ $ROLE == redis ]]; then
-        setup_die 'Expected PORT ["slaveof PRIVATE_OR_LOOPBACK_IP PORT"] [--bind 0.0.0.0|IP] [--protected-mode=yes|no] [--maxmemory SIZE] [--persistence=cache|rdb] [--auth=none|password|acl] [--acl-prefix PREFIX] [--password-file FILE] [--app-password-file FILE --replication-password-file FILE --monitoring-password-file FILE --ops-password-file FILE].
+        setup_die 'Expected PORT ["slaveof HOST PORT" or "replicaof HOST PORT"] [--bind IP] [--protected-mode=yes|no] [--maxmemory SIZE] [--persistence=cache|rdb] [--auth=none|password|acl] [--acl-prefix PREFIX] [--password-file FILE] [--app-password-file FILE --replication-password-file FILE --monitoring-password-file FILE --ops-password-file FILE].
 Redis v7/v8 only: --maxmemory takes positive bytes or b, k, kb, m, mb, g, gb. Fresh default is 70% of MemTotal. Retained limits must match.'
     fi
-    setup_die 'Expected PORT MASTER_GROUP PRIVATE_OR_LOOPBACK_IP MASTER_PORT [--bind 0.0.0.0|IP] [--protected-mode=yes|no] [--auth=none|password|acl] [--acl-prefix PREFIX] [--redis-auth=none|password|acl] [--redis-password-file FILE] [--sentinel-password-file FILE] [--sentinel-peer-password-file FILE] [--ops-password-file FILE].'
+    setup_die 'Expected PORT MASTER_GROUP MASTER_HOST MASTER_PORT [--bind IP] [--protected-mode=yes|no] [--auth=none|password|acl] [--acl-prefix PREFIX] [--redis-auth=none|password|acl] [--redis-password-file FILE] [--sentinel-password-file FILE] [--sentinel-peer-password-file FILE] [--ops-password-file FILE].'
 }
 
 setup_port() {
@@ -148,53 +148,58 @@ setup_version() {
         [[ $reported =~ $version_pattern &&
             ${BASH_REMATCH[2]} == "$VERSION" ]] || setup_die 'Redis Sentinel version differs from redis-server.'
     fi
+    local template_major=$MAJOR
+    case $MAJOR in 7|8) template_major=7_v8 ;; esac
     setup_root_path "$TEMPLATE_ROOT" directory && setup_root_path "$TEMPLATE_ROOT/redis" directory &&
-        setup_root_path "$TEMPLATE_ROOT/redis/redis_v$MAJOR.conf" file ||
+        setup_root_path "$TEMPLATE_ROOT/redis/redis_v$template_major.conf" file ||
         setup_die "No trusted Redis configuration template for installed major version $MAJOR."
 }
 
-# Accept literal RFC1918/loopback IPv4 and ULA/loopback IPv6 addresses.
-setup_ip() {
-    local ip=$1 a b c d left right part
-    local -a groups
-    if [[ $ip =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]; then
-        IFS=. read -r a b c d <<< "$ip"
-        (( a <= 255 && b <= 255 && c <= 255 && d <= 255 )) &&
-            (( a == 127 || a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) )) && return 0
-    elif [[ $ip == ::1 ]]; then
-        return 0
-    elif [[ $ip =~ ^[fF][cCdD][0-9a-fA-F]{2}:[0-9a-fA-F:]+$ && $ip != *:::* ]]; then
-        left=${ip%%::*}
-        if [[ $ip == *::* ]]; then
-            right=${ip#*::}
-            [[ $right != *::* && ( -z $right || $right != *: ) ]] ||
-                setup_die 'Expected a private or loopback IP literal.'
-            IFS=: read -r -a groups <<< "$left${right:+:$right}"
-            (( ${#groups[@]} < 8 )) || setup_die 'Expected a private or loopback IP literal.'
-        else
-            IFS=: read -r -a groups <<< "$ip"
-            [[ $ip != *: && ${#groups[@]} == 8 ]] || setup_die 'Expected a private or loopback IP literal.'
-        fi
-        for part in "${groups[@]}"; do
-            [[ $part =~ ^[0-9a-fA-F]{1,4}$ ]] || setup_die 'Expected a private or loopback IP literal.'
-        done
-        return 0
-    fi
-    setup_die 'Expected a private or loopback IP literal.'
-}
-
-# Compare validated IPv6 literals without changing their spelling in configs.
+# Validate numeric literals once. Keys are for comparisons only, never configuration.
 setup_ip_key() {
-    local ip=$1 part
-    local -a left right=()
-    if [[ $ip != *:* ]]; then printf '%s' "$ip"; return; fi
+    local ip=$1 octet='(0|[1-9][0-9]{0,2})' a b c d part tail key=''
+    local -a left=() right=()
+    (( ${#ip} <= 45 )) || return 1
+    if [[ $ip == *.* ]]; then
+        tail=${ip##*:}
+        [[ $tail =~ ^$octet\.$octet\.$octet\.$octet$ ]] || return 1
+        IFS=. read -r a b c d <<< "$tail"
+        (( a <= 255 && b <= 255 && c <= 255 && d <= 255 )) || return 1
+        if [[ $ip == "$tail" ]]; then printf '%s' "$ip"; return; fi
+        # An embedded IPv4 suffix occupies the final two IPv6 groups.
+        printf -v ip '%s:%02x%02x:%02x%02x' "${ip%:*}" "$a" "$b" "$c" "$d"
+    fi
+    [[ $ip == *:* && $ip =~ ^[0-9a-fA-F:]+$ && $ip != *:::* ]] || return 1
     IFS=: read -ra left <<< "${ip%%::*}"
-    if [[ $ip == *::* ]]; then IFS=: read -ra right <<< "${ip#*::}"; fi
-    while (( ${#left[@]} + ${#right[@]} < 8 )); do left+=(0); done
-    for part in "${left[@]}" "${right[@]}"; do printf '%04x' "$((16#$part))"; done
+    if [[ $ip == *::* ]]; then
+        tail=${ip#*::}
+        [[ $tail != *::* && $tail != *: ]] || return 1
+        IFS=: read -ra right <<< "$tail"
+        (( ${#left[@]} + ${#right[@]} < 8 )) || return 1
+        while (( ${#left[@]} + ${#right[@]} < 8 )); do left+=(0); done
+    else
+        [[ $ip != *: && ${#left[@]} == 8 ]] || return 1
+    fi
+    for part in "${left[@]}" "${right[@]}"; do
+        [[ $part =~ ^[0-9a-fA-F]{1,4}$ ]] || return 1
+        printf -v key '%s%04x' "$key" "0x$part"
+    done
+    case $key in
+        00000000000000000000000000000000) printf '::' ;;
+        00000000000000000000000000000001) printf '::1' ;;
+        00000000000000000000ffff*) # IPv4-mapped IPv6
+            printf '%d.%d.%d.%d' "0x${key:24:2}" "0x${key:26:2}" "0x${key:28:2}" "0x${key:30:2}" ;;
+        *) printf '%s' "$key" ;;
+    esac
 }
 
-setup_remote() { [[ $1 != 127.* && $1 != ::1 ]]; }
+setup_hostname() {
+    local host=${1%.} label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?' number='(0[xX][0-9a-fA-F]+|[0-9]+)'
+    # Reject ambiguous numeric forms such as 127.1, 0177.0.0.1 and 0x0.
+    [[ ${#host} -le 253 && $host =~ ^$label(\.$label)*$ && ! $host =~ ^$number(\.$number)*$ ]]
+}
+
+setup_loopback() { [[ $1 == 127.* || $1 == ::1 || $1 == localhost ]]; }
 
 setup_password() {
     set +x
@@ -381,6 +386,10 @@ setup_validate_auth() {
 # Sentinel can rewrite requirepass, so read the current config, not a copy.
 setup_readiness_command() {
     local readiness_host=$1 command
+    case $2 in
+        0.0.0.0) readiness_host=127.0.0.1 ;;
+        ::) readiness_host=::1 ;;
+    esac
     command=$(cat <<'READINESS'
 unset REDISCLI_AUTH FAKETTY FAKETTY_WITH_PROMPT;
 PATH=/usr/sbin:/usr/bin:/sbin:/bin;
@@ -460,8 +469,7 @@ READINESS
 }
 
 setup_render_service() {
-    local template=$1 bind=$2 master_ip=$3 line readiness_host=$2
-    [[ $bind != 0.0.0.0 ]] || readiness_host=127.0.0.1
+    local template=$1 bind=$2 bind_key=$3 master_key=$4 line
     while IFS= read -r line; do
         case "$line" in
             '[Service]')
@@ -469,12 +477,12 @@ setup_render_service() {
                 if [[ ${acl_hardening:-no} == yes ]]; then printf 'LimitCORE=0\n'; fi
                 ;;
             '${NETWORK_ONLINE}')
-                if { [[ $bind != 0.0.0.0 ]] && setup_remote "$bind"; } ||
-                    { [[ -n $master_ip ]] && setup_remote "$master_ip"; }; then
+                if { [[ $bind_key != 0.0.0.0 && $bind_key != :: ]] && ! setup_loopback "$bind_key"; } ||
+                    { [[ -n $master_key ]] && ! setup_loopback "$master_key"; }; then
                     printf 'Wants=network-online.target\nAfter=network-online.target\n'
                 fi
                 ;;
-            'ExecStartPost=${READINESS_CHECK}') setup_readiness_command "$readiness_host" ;;
+            'ExecStartPost=${READINESS_CHECK}') setup_readiness_command "$bind" "$bind_key" ;;
             *) printf '%s\n' "${line//\$\{PORT\}/$PORT}" ;;
         esac
     done < "$template"
@@ -522,6 +530,7 @@ setup_render() {
     local destination=$1
     shift
     local bind=0.0.0.0 protected_mode=no group='' master_ip='' master_port='' replica=''
+    local bind_key master_key='' sentinel_settings=''
     local password_file='' redis_password_file='' sentinel_password_file='' persistence='' option
     local redis_password='' sentinel_password='' save_policy='' template maxmemory=''
     local acl_prefix='' auth='' redis_auth='' auth_given='' redis_auth_given='' acl_hardening=no
@@ -535,16 +544,12 @@ setup_render() {
         group=$1 master_ip=$2 master_port=$3
         shift 3
         [[ $group =~ ^[A-Za-z0-9_.-]+$ ]] || setup_die 'Invalid Sentinel master group.'
-        setup_ip "$master_ip"
         setup_port "$master_port"
-        [[ $master_port != "$PORT" || ( $master_ip != 127.* && $master_ip != ::1 ) ]] ||
-            setup_die 'Sentinel cannot monitor its own endpoint.'
     elif (( $# )) && [[ $1 != --* ]]; then
         local appendix_pattern='^(slaveof|replicaof)[[:blank:]]+([^[:space:]]+)[[:blank:]]+([^[:space:]]+)$'
         if [[ -n $1 ]]; then
-            [[ $1 =~ $appendix_pattern ]] || setup_die 'Redis positional directive must be slaveof or replicaof IP PORT.'
+            [[ $1 =~ $appendix_pattern ]] || setup_die 'Redis positional directive must be slaveof or replicaof HOST PORT.'
             master_ip=${BASH_REMATCH[2]} master_port=${BASH_REMATCH[3]}
-            setup_ip "$master_ip"
             setup_port "$master_port"
             replica=replicaof
             [[ $MAJOR != 5 ]] || replica=slaveof
@@ -611,20 +616,50 @@ setup_render() {
             *) setup_usage ;;
         esac
     done
-    [[ $bind == 0.0.0.0 ]] || setup_ip "$bind"
-    if [[ -n $master_ip && $master_port == "$PORT" ]]; then
-        if [[ $(setup_ip_key "$master_ip") == "$(setup_ip_key "$bind")" || ( $bind == 0.0.0.0 && $master_ip == 127.* ) ]]; then
+    bind_key=$(setup_ip_key "$bind") || setup_die 'Expected an IPv4 or IPv6 literal for --bind.'
+    if [[ -n $master_port ]]; then
+        if master_key=$(setup_ip_key "$master_ip"); then
+            case $master_key in
+                0.0.0.0|::|255.255.255.255|22[4-9].*|23[0-9].*|ff*)
+                    setup_die 'Expected a concrete unicast upstream address.' ;;
+            esac
+        else
+            setup_hostname "$master_ip" || setup_die 'Expected an upstream IP address or hostname.'
+            master_key=hostname
+            [[ ${master_ip,,} != localhost && ${master_ip,,} != localhost. ]] || master_key=localhost
+            if [[ $ROLE == sentinel ]]; then
+                local minor=${VERSION#*.}
+                (( MAJOR > 6 || (MAJOR == 6 && ${minor%%.*} >= 2) )) ||
+                    setup_die 'Sentinel hostname monitoring requires Redis 6.2 or later. Use a literal IP address.'
+                # Preserve the name through Sentinel's first configuration rewrite.
+                sentinel_settings='/^sentinel monitor /i sentinel resolve-hostnames yes\nsentinel announce-hostnames yes'
+            fi
+        fi
+    fi
+    if [[ $master_port == "$PORT" ]]; then
+        if [[ $master_key == "$bind_key" ||
+              ( $bind_key == 0.0.0.0 && $master_key == 127.* ) ||
+              ( $bind_key == :: && $master_key == ::1 ) ]] ||
+            { [[ $ROLE == sentinel ]] && setup_loopback "$master_key"; } ||
+            { [[ $master_key == localhost ]] && { [[ $bind_key == 0.0.0.0 || $bind_key == :: ]] || setup_loopback "$bind_key"; }; }; then
             setup_die 'The upstream endpoint matches this instance.'
         fi
-        if [[ $bind == 0.0.0.0 && $master_ip != *:* ]]; then
-            local local_addresses
-            local_addresses=$(ip -4 -o address show to "$master_ip/32") ||
-                setup_die 'Cannot check local IPv4 addresses for a same-port upstream.'
+        local local_addresses prefix=''
+        if [[ $bind_key == 0.0.0.0 && $master_key == *.* ]]; then
+            prefix=$master_key/32
+        elif [[ $bind_key == :: && $master_ip == *:* ]]; then
+            prefix=$master_ip/128
+        fi
+        if [[ -n $prefix ]]; then
+            local_addresses=$(ip -o address show to "$prefix") ||
+                setup_die 'Cannot check local addresses for a same-port upstream.'
             [[ -z $local_addresses ]] || setup_die 'The upstream endpoint matches this instance.'
         fi
     fi
     if [[ $ROLE == redis ]]; then
-        template=$TEMPLATE_ROOT/redis/redis_v$MAJOR.conf
+        local template_major=$MAJOR
+        case $MAJOR in 7|8) template_major=7_v8 ;; esac
+        template=$TEMPLATE_ROOT/redis/redis_v$template_major.conf
     else
         template=$TEMPLATE_ROOT/sentinel/sentinel.conf
     fi
@@ -658,13 +693,13 @@ setup_render() {
     if [[ $ROLE == redis && ( $MAJOR == 7 || $MAJOR == 8 ) ]]; then
         maxmemory=$(setup_fresh_memory "$maxmemory" </proc/meminfo) || exit 1
     fi
-    sed -e "s/\${PORT}/$PORT/g" -e "s/\${BIND}/$bind/g" \
+    sed -e "$sentinel_settings" -e "s/\${PORT}/$PORT/g" -e "s/\${BIND}/$bind/g" \
         -e "s/\${MAXMEMORY}/$maxmemory/g" \
         -e "s/\${PROTECTED_MODE}/$protected_mode/g" \
         -e "s/\${SAVE_POLICY}/$save_policy/g" -e "s/\${MASTER_GROUP_NAME}/$group/g" \
         -e "s/\${MASTER_IP}/$master_ip/g" -e "s/\${MASTER_PORT}/$master_port/g" \
         -- "$template" > "$destination/$NAME.conf"
-    setup_render_service "$service_template" "$bind" "$master_ip" > "$destination/$NAME.service"
+    setup_render_service "$service_template" "$bind" "$bind_key" "$master_key" > "$destination/$NAME.service"
     [[ -s $destination/$NAME.conf && -s $destination/$NAME.service ]] || setup_die 'Generated instance files are empty.'
     if grep -Eq '\$\{[A-Z_]+\}' -- "$destination/$NAME.conf" "$destination/$NAME.service"; then
         setup_die 'An instance template substitution is unresolved.'

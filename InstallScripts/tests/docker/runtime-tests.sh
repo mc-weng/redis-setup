@@ -200,8 +200,59 @@ runtime_single() {
     runtime_node node1 reset sentinel 30001
     runtime_node node1 reset redis 3001
 
+    runtime_hostnames "$version"
     runtime_persistence "$version"
     if [[ $version == 8.12.2 ]]; then runtime_loading "$address"; fi
+}
+
+# Use two Redis ports on the same test node. Its Compose name is resolvable
+# before the primary starts, and a forced failover does not require an election.
+runtime_hostnames() {
+    local version=$1 major=${1%%.*} minor=${1#*.} named=no
+    local -a cache=() query=(runtime_query node1 127.0.0.1)
+    local -a sentinel=("${query[@]}" 30001 - SENTINEL)
+    if (( major >= 7 )); then cache=(--persistence=cache); fi
+    if (( major >= 7 || (major == 6 && ${minor%%.*} >= 2) )); then named=yes; fi
+
+    runtime_node node1 prepare redis 3002 'slaveof node1 3001' "${cache[@]}"
+    runtime_start node1 redis 3002 127.0.0.1 - 0.0.0.0
+    if [[ $named == yes ]]; then
+        # Explicit fixture identity so the promoted replica also has a known name.
+        runtime_expect OK 'replica announces its name' "${query[@]}" 3002 - CONFIG SET replica-announce-ip node1
+    fi
+    runtime_node node1 prepare redis 3001 "${cache[@]}"
+    runtime_start node1 redis 3001 127.0.0.1 - 0.0.0.0
+    runtime_expect OK 'seed hostname replication' "${query[@]}" 3001 - SET test:address online
+    runtime_wait 40 'replication by name' runtime_is online "${query[@]}" 3002 - GET test:address
+    runtime_expect OK 'rewrite hostname upstream' "${query[@]}" 3002 - CONFIG REWRITE
+    runtime_node node1 check-upstream redis 3002 node1 3001
+    runtime_node node1 stop redis 3002 TERM
+    runtime_start node1 redis 3002 127.0.0.1 - 0.0.0.0
+    runtime_expect OK 'write after replica restart' "${query[@]}" 3001 - SET test:address restarted
+    runtime_wait 40 'replication after restart' runtime_is restarted "${query[@]}" 3002 - GET test:address
+
+    if [[ $named == no ]]; then
+        runtime_node node1 reject sentinel 30001 'requires Redis 6.2' "$runtime_group" node1 3001
+    else
+        runtime_node node1 prepare sentinel 30001 "$runtime_group" node1 3001
+        runtime_start node1 sentinel 30001 127.0.0.1 - 0.0.0.0
+        runtime_node node1 check-monitor sentinel 30001 "$runtime_group" node1 3001
+        runtime_expect OK 'flush hostname monitor' "${sentinel[@]}" FLUSHCONFIG
+        runtime_node node1 stop sentinel 30001 TERM
+        runtime_start node1 sentinel 30001 127.0.0.1 - 0.0.0.0
+        runtime_expect $'node1\n3001' 'hostname after restart' "${sentinel[@]}" GET-MASTER-ADDR-BY-NAME "$runtime_group"
+        runtime_wait 35 'force promotion of named replica' runtime_is OK "${sentinel[@]}" FAILOVER "$runtime_group"
+        runtime_wait 40 'hostname after promotion' runtime_is $'node1\n3002' "${sentinel[@]}" GET-MASTER-ADDR-BY-NAME "$runtime_group"
+        runtime_wait 40 'old primary follows new hostname' runtime_node node1 check-upstream redis 3001 node1 3002
+        runtime_expect OK 'write to promoted replica' "${query[@]}" 3002 - SET test:address promoted
+        runtime_wait 40 'replication after failover' runtime_is promoted "${query[@]}" 3001 - GET test:address
+        runtime_expect OK 'flush promoted hostname' "${sentinel[@]}" FLUSHCONFIG
+        runtime_node node1 check-monitor sentinel 30001 "$runtime_group" node1 3002
+        runtime_node node1 reset sentinel 30001
+    fi
+    runtime_node node1 reset redis 3001
+    runtime_node node1 reset redis 3002
+    printf 'PASS Redis %s hostname replication and Sentinel version behaviour\n' "$version"
 }
 
 runtime_master_visible() {

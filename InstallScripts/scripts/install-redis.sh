@@ -471,7 +471,7 @@ setup_install() {
 # Internal migration helper. A root-owned pending unit lets the same operation
 # finish after interruption between the installed and retained unit updates.
 setup_reconcile_readiness() (
-    local role=$1 port=$2 bind pending candidate stage=''
+    local role=$1 port=$2 bind bind_key pending candidate stage=''
     [[ $role == redis || $role == sentinel ]] || setup_die 'Invalid readiness role.'
     setup_init "$role"
     setup_paths "$port"
@@ -501,8 +501,8 @@ setup_reconcile_readiness() (
             tolower($1) == "bind" { if (NF != 2 || ++seen > 1) exit 1; value = $2 }
             END { if (seen != 1) exit 1; print value }
         ' "$CONFIG") || setup_die 'Managed instance requires a single bind address for readiness.'
-        if [[ $bind == 0.0.0.0 ]]; then bind=127.0.0.1; else setup_ip "$bind"; fi
-        setup_readiness_command "$bind" > "$STAGE/probe"
+        bind_key=$(setup_ip_key "$bind") || setup_die 'Managed readiness requires an IPv4 or IPv6 bind literal.'
+        setup_readiness_command "$bind" "$bind_key" > "$STAGE/probe"
         candidate=$STAGE/unit
         awk -v probe="$STAGE/probe" '
             /^\[Service\]$/ { in_service = 1; print; print "LimitCORE=0"; next }

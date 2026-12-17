@@ -21,9 +21,11 @@ printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9]
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 major=${version%%.*}
-template="$script_dir/../templates/redis/redis_v$major.conf"
+template_major=$major
+case $major in 7|8) template_major=7_v8 ;; esac
+template="$script_dir/../templates/redis/redis_v$template_major.conf"
 [ -f "$template" ] && [ -r "$template" ] ||
-    die "Redis $major is unsupported: missing redis_v$major.conf"
+    die "Redis $major is unsupported: missing redis_v$template_major.conf"
 [ "$(id -u)" -ne 0 ] || die 'Run build.sh as a normal user. Only binary publication uses sudo.'
 
 bin=/usr/local/bin

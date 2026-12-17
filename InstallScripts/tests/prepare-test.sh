@@ -25,8 +25,8 @@ cp "$HOME/original" "$helper"
 printf 'touch "%s/built"; exit 99\n' "$HOME" > scripts/build.sh
 mkdir generated
 touch generated/private.conf scripts/extra.sh templates/credentials scripts/error.log
-expected=(scripts/{build,optimize_os,test-ha}.sh scripts/gen-{redis,sentinel}-settings.sh
-    scripts/{install,uninstall}-{redis,sentinel}.sh templates/redis/{redis_v{5,6,7,8}.conf,redis.service}
+expected=(scripts/{build,optimize_os}.sh scripts/gen-{redis,sentinel}-settings.sh
+    scripts/{install,uninstall}-{redis,sentinel}.sh templates/redis/{redis_v{5,6,7_v8}.conf,redis.service}
     templates/sentinel/sentinel.{conf,service} templates/logrotate/logrotate.conf)
 
 run() { sh "./$helper" "$@" > "$HOME/out" 2> "$HOME/log"; }
@@ -35,7 +35,7 @@ reject() {
     [[ ! -s $HOME/out ]]
 }
 check_tree() {
-    [[ $(find "$dest" -type f | wc -l) == 17 ]]
+    [[ $(find "$dest" -type f | wc -l) == 15 ]]
     [[ -z $(find "$dest" ! -uid 0 -o ! -gid 0 -o ! \( -type f -perm 0644 -o -type d -perm 0755 \)) ]]
     for file in "${expected[@]}"; do cmp "$file" "$dest/$file"; done
 }
@@ -48,14 +48,14 @@ reject
 grep -q 'normal login user' "$HOME/log"
 cp "$HOME/original" "$helper"
 (cd scripts; if sh prepare.sh 2>/dev/null; then exit 1; fi)
-mv scripts/test-ha.sh saved
+mv scripts/optimize_os.sh saved
 reject
-mkfifo scripts/test-ha.sh
+mkfifo scripts/optimize_os.sh
 reject
-rm scripts/test-ha.sh
-ln -s ../saved scripts/test-ha.sh
+rm scripts/optimize_os.sh
+ln -s ../saved scripts/optimize_os.sh
 reject
-mv -T saved scripts/test-ha.sh
+mv -T saved scripts/optimize_os.sh
 mv templates/redis saved
 ln -s ../saved templates/redis
 reject
@@ -84,14 +84,15 @@ echo 'PASS invocation, input types, links, parents, destination, lock and mount 
 run
 grep -Fx "Ready: $dest" "$HOME/out"
 check_tree
-sudo touch "$dest/stale"
+sudo touch "$dest/stale" "$dest/scripts/test-ha.sh" "$dest/templates/redis/redis_v7.conf" "$dest/templates/redis/redis_v8.conf"
 sudo mkdir "$dest/generated"
 sudo touch "$dest/generated/private"
-echo '# refresh' >> scripts/test-ha.sh
+echo '# refresh' >> scripts/optimize_os.sh
 run
 first=$(backup)
 [[ $first == "$dest".backup.????????/previous && $(stat -c %a "${first%/*}") == 700 ]]
 sudo test -f "$first/stale"
+[[ ! -e $dest/scripts/test-ha.sh && ! -e $dest/templates/redis/redis_v7.conf && ! -e $dest/templates/redis/redis_v8.conf ]]
 sudo test -f "$first/generated/private"
 check_tree
 run
@@ -99,6 +100,7 @@ second=$(backup)
 [[ $second != "$first" ]]
 sudo test -d "$second"
 sudo test -f "$first/stale"
+[[ ! -e $dest/scripts/test-ha.sh && ! -e $dest/templates/redis/redis_v7.conf && ! -e $dest/templates/redis/redis_v8.conf ]]
 check_tree
 echo 'PASS fresh, repeated refresh, private backups, exact files, permissions and bytes'
 

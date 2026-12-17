@@ -38,24 +38,9 @@ python3 -B PasswordRotation/tests/cli-test.py
 sudo python3 -B PasswordRotation/tests/recovery-test.py
 ~~~
 
-## Post-installation HA check
+## Post-installation verification
 
-~~~text
-sh ./scripts/test-ha.sh <master-name> <node1-ip> <node2-ip> <node3-ip> [options]
-~~~
-
-Replace the angle-bracket placeholders with actual values. The first health-check argument must exactly match the name configured by `install-sentinel.sh` on all three Sentinels. Use ASCII letters, digits, dots, underscores or hyphens. `MyRedisHA` is an example. A missing or invalid name exits 2. An unknown group exits 1 before any writes, even if another group is healthy.
-
-For a running three-node deployment, use the [operator check](../../README.md#post-installation-ha-check) from an authorized client with access to all six endpoints. From `InstallScripts`, substitute the actual node IPv4 addresses. These examples assume open access on an isolated network. For password or ACL setups use the protected file options in the linked guide.
-
-~~~bash
-sh ./scripts/test-ha.sh MyRedisHA 10.0.0.11 10.0.0.12 10.0.0.13
-sh ./scripts/test-ha.sh MyRedisHA 10.0.0.11 10.0.0.12 10.0.0.13 --write-test
-~~~
-
-The standard HA workload uses `MyRedisHA` and omits `--acl-prefix` so fresh ACL installations exercise the `redis` default. The workload uses `redis-app` with `redis:synthetic:*` and `redis-sentinel-client` for discovery. For a functional check against these fixtures, supply the operator and application files from the linked guide and omit the prefix. Read-only checks do not take a prefix. The protected-mode regression suite retains explicit legacy and custom prefix coverage.
-
-The first command is read-only. The second checks application writes, replication, expiration and cleanup. Neither starts containers or injects faults. Use the normal tested build for qualification. A successful snapshot after either build mode leaves upstream test status and all existing HA acceptance gates unchanged.
+For routine operator checks, see [Verify installation](../../README.md#10-verify-installation). These native read-only checks do not replace the runtime qualification suite or upstream tests.
 
 ## Results and cleanup
 

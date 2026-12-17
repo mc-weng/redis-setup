@@ -17,12 +17,12 @@ links=$(find scripts templates -type l -print -quit)
 [ -z "$links" ] || die 'Remove symbolic links from scripts and templates.'
 
 # Only publish the runtime release files. The preparation helper stays local.
-set -- scripts/build.sh scripts/optimize_os.sh scripts/test-ha.sh \
+set -- scripts/build.sh scripts/optimize_os.sh \
     scripts/gen-redis-settings.sh scripts/gen-sentinel-settings.sh \
     scripts/install-redis.sh scripts/install-sentinel.sh \
     scripts/uninstall-redis.sh scripts/uninstall-sentinel.sh \
     templates/redis/redis_v5.conf templates/redis/redis_v6.conf \
-    templates/redis/redis_v7.conf templates/redis/redis_v8.conf \
+    templates/redis/redis_v7_v8.conf \
     templates/redis/redis.service templates/sentinel/sentinel.conf \
     templates/sentinel/sentinel.service templates/logrotate/logrotate.conf
 for file do

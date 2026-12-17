@@ -1,19 +1,19 @@
 # Redis Setup
 
-[Fresh installation](#fresh-installation) · [Refresh scripts](#2-copy-the-installation-files) · [Install Redis](#6-install-redis) · [Install Sentinel](#7-install-sentinel) · [Authentication](#authentication) · [Troubleshooting](#troubleshooting) · [HA check](#post-installation-ha-check) · [Service management](#service-management) · [Restore](#uninstallation-and-restoration)
+[Fresh installation](#fresh-installation) · [Refresh scripts](#2-copy-the-installation-files) · [Install Redis](#6-install-redis) · [Install Sentinel](#7-install-sentinel) · [Authentication](#authentication) · [Troubleshooting](#troubleshooting) · [Service management](#service-management) · [Restore](#uninstallation-and-restoration)
 
 ## Fresh installation
 
 Use Bash on a Debian or Ubuntu VM with systemd and sudo. Run one exact Redis release (5–8) per VM. Stop on any error.
 
-**Choose your deployment first.** For three nodes, complete Steps 1–5 on each private VM. Replace the example addresses with your own. Restrict ingress and egress to approved clients, peers and management hosts before starting either service. Never expose ports 3001 or 30001 publicly. For a single isolated VM, choose the loopback commands in Steps 6–7.
+**Choose your deployment first.** For three nodes, complete Steps 1–5 on each VM. Replace the example addresses with your own. Restrict ingress and egress to approved clients, peers and management hosts before starting either service. Never expose ports 3001 or 30001 publicly. For a single isolated VM, choose the loopback commands in Steps 6–7.
 
-**Three-node addressing.** Reserve a **static private IPv4 address** for each VM so its address stays fixed. A **dynamic private IP** can change, leaving replicas and Sentinels pointed at an old address. A **private DNS hostname** resolves to an address, but neither installer accepts hostnames for `--bind`, the replica upstream or the Sentinel monitoring target.
+**Three-node addressing.** Prefer a private network and reserved static IPs. The installers accept IPv4 and IPv6 without subnet restrictions. Replicas can follow a hostname on Redis 5–8. Sentinel can monitor a hostname from Redis 6.2. Password rotation requires its supported IPv4 topology throughout.
 
-Optionally check the primary’s private DNS name from each VM (substitute your hostname). Confirm the result matches the reserved primary IP and use that IP in the commands.
+For hostnames, ensure fast, reliable resolution on every VM. Optionally check that the name resolves to the intended primary.
 
 ~~~bash
-getent ahostsv4 redis-primary.internal
+getent ahosts redis-primary.internal
 ~~~
 
 ### 1. Install prerequisites
@@ -86,7 +86,7 @@ sudo sh ./scripts/optimize_os.sh
 
 Choose one Redis 7/8 example per fresh instance. For a single VM, use loopback and skip replication. On Redis 5/6, omit `--maxmemory` and `--persistence` and use open or shared-password mode.
 
-**Before starting**, substitute your reserved private IPs and restrict access. The password-free commands listen on all IPv4 interfaces without protected mode. Any reachable client can issue commands. Use only on an isolated, firewalled network. For networked Redis 7/8, use the [ACL examples](#authentication).
+**Before starting**, substitute your addresses and restrict access. The password-free commands listen on all IPv4 interfaces without protected mode. Any reachable client can issue commands. Use only on an isolated, firewalled network. For networked Redis 7/8, use the [ACL examples](#authentication).
 
 **Primary — run on `10.0.0.11`.**
 
@@ -97,10 +97,14 @@ sudo sh ./scripts/install-redis.sh 3001 --bind 0.0.0.0 --maxmemory 4gb --persist
 
 <a name="verify-primary-connectivity"></a>
 
-**Verify connectivity — run on both replica VMs.**
+**Verify connectivity — run on both replica VMs.** Choose one command. Use the same IP or hostname for `PING` and installation.
 
 ~~~bash
 /usr/local/bin/redis-cli -h 10.0.0.11 -p 3001 PING
+~~~
+
+~~~bash
+/usr/local/bin/redis-cli -h redis-primary.internal -p 3001 PING
 ~~~
 
 Expected output: `PONG`
@@ -109,14 +113,19 @@ For authenticated Redis, use the appropriate credentials. See [Authentication](#
 
 **Proceed only when both replica VMs return `PONG` without authentication errors.** If authentication fails, stop even if `PONG` follows. See [Troubleshooting](#troubleshooting) for any failure.
 
-**Replica — run on `10.0.0.12` and `10.0.0.13`.**
+**Replica — run on `10.0.0.12` and `10.0.0.13`.** Run the command that matches your connectivity check.
 
 ~~~bash
 cd -P /opt/InstallScripts &&
 sudo sh ./scripts/install-redis.sh 3001 "slaveof 10.0.0.11 3001" --bind 0.0.0.0 --maxmemory 4gb --persistence=cache
 ~~~
 
-Both `slaveof` and `replicaof` are supported. Keep the primary IP in the quoted argument.
+~~~bash
+cd -P /opt/InstallScripts &&
+sudo sh ./scripts/install-redis.sh 3001 "slaveof redis-primary.internal 3001" --bind 0.0.0.0 --maxmemory 4gb --persistence=cache
+~~~
+
+Both `slaveof` and `replicaof` are supported. Redis resolves the supplied name.
 
 **Single-VM test** — listen only on loopback.
 
@@ -127,13 +136,13 @@ sudo sh ./scripts/install-redis.sh 3001 --bind 127.0.0.1 --persistence=cache
 
 #### Redis installation options
 
-Use `install-redis.sh PORT ["slaveof IP PORT"] [options]`. Supply each option once, using the spaces or equals signs shown. The same fresh arguments work with `gen-redis-settings.sh`.
+Use `install-redis.sh PORT ["slaveof HOST PORT"] [options]`. Supply each option once, using the spaces or equals signs shown. The same fresh arguments work with `gen-redis-settings.sh`.
 
 | Argument or setting | Default | When to use it |
 |---|---|---|
 | `PORT` | Required | Listener port, for example `3001`. |
-| `"slaveof IP PORT"` or `"replicaof IP PORT"` | Primary | For a replica, supply one quoted argument immediately after `PORT`. Use the upstream primary’s address and port. |
-| `--bind IP` | `0.0.0.0` | `--bind 127.0.0.1` for loopback, `--bind 0.0.0.0` for all IPv4 interfaces or `--bind PRIVATE_IP` for a specific local address. |
+| `"slaveof HOST PORT"` or `"replicaof HOST PORT"` | Primary | For a replica, supply one quoted argument immediately after `PORT`. Use the upstream primary’s IP or hostname and port. |
+| `--bind IP` | `0.0.0.0` | One local IPv4 or IPv6 literal. Use `127.0.0.1` or `::1` for loopback, `0.0.0.0` for all IPv4 interfaces or `::` for all IPv6 interfaces. |
 | `--protected-mode=yes` or `--protected-mode=no` | `no` | Enabling it can reject unauthenticated remote connections and readiness probes. |
 | `--maxmemory SIZE` | 70% of total host RAM per fresh 7/8 instance | Optional on 7/8. Redis 5/6 uses the template’s `16gb` limit and rejects this flag. |
 | Eviction policy | `volatile-ttl` | Only expiring keys are eligible, shortest TTL first. Writes can fail when none qualify. No installer flag. |
@@ -143,7 +152,7 @@ Use `install-redis.sh PORT ["slaveof IP PORT"] [options]`. Supply each option on
 | `--acl-prefix PREFIX` | `redis` for fresh ACLs | Optional with ACL mode. Use the same prefix across nodes. |
 | `--app-password-file FILE`, `--replication-password-file FILE`, `--monitoring-password-file FILE`, `--ops-password-file FILE` | No default files | All four required for ACL mode on both primary and replicas. Supply distinct application, replication, monitor and Redis operator credentials. |
 
-For both installers use decimal ports from 1 to 65535 without leading zeros. Local listeners must meet the host’s unprivileged port threshold. Use private or loopback IPv4 or unique-local or loopback IPv6 literals. Only a listener may use `0.0.0.0`. Never target the instance itself.
+For both installers use decimal ports from 1 to 65535 without leading zeros. Local listeners must meet the host’s unprivileged port threshold. Only listeners may use wildcard addresses. Never target the instance itself, including through a hostname alias.
 
 #### Cache and RDB persistence
 
@@ -187,7 +196,7 @@ Both modes disable AOF and can load an existing RDB. Cache disables scheduled sn
 
 For networked installations use named ACL accounts on Redis 7/8. Authentication does not encrypt traffic. Restrict access to approved clients, peers and management hosts, including endpoints discovered after failover.
 
-**Authenticated connectivity.** For the [Step 6 check](#verify-primary-connectivity), choose one command with Redis 8.12.2 CLI. Enter the password at the hidden prompt. Adjust `redis-` if you use a custom ACL prefix.
+**Authenticated connectivity.** For the [Step 6 check](#verify-primary-connectivity), choose one command with Redis 8.12.2 CLI. Set `-h` to the primary IP or hostname used for installation. Enter the password at the hidden prompt. Adjust `redis-` if you use a custom ACL prefix.
 
 Shared password — use the Redis password on each VM being checked.
 
@@ -252,16 +261,23 @@ Expect `redis_3001 is running.` The installers manage the dedicated `redis` and 
 
 ### 7. Install Sentinel
 
-**Before installing Sentinel**, repeat the [Step 6 connectivity check](#verify-primary-connectivity) from **all three VMs**, including the primary. Use the [Redis monitoring credentials](#authentication) when required. Stop unless all three checks pass.
+**Before installing Sentinel**, repeat the [Step 6 connectivity check](#verify-primary-connectivity) from **all three VMs**, including the primary. Test the exact IP or hostname you will monitor. Use the [Redis monitoring credentials](#authentication) when required. Stop unless all three checks pass.
 
-**Run on all three nodes.** Install one Sentinel per VM. Use this password-free command only on an isolated, firewalled network. Never expose Sentinel publicly.
+**Run on all three nodes.** Choose one command per VM. Use these password-free examples only on an isolated, firewalled network. Never expose Sentinel publicly. Use the hostname example only on Redis 6.2 or later.
 
 ~~~bash
 cd -P /opt/InstallScripts &&
 sudo sh ./scripts/install-sentinel.sh 30001 MyRedisHA 10.0.0.11 3001 --bind 0.0.0.0
 ~~~
 
-Keep `MyRedisHA` and the **monitored Redis address** `10.0.0.11:3001` identical on all three VMs. `--bind 0.0.0.0` opens the **local Sentinel listener** on port `30001` on all IPv4 interfaces. To restrict it, use that VM’s private IP for `--bind`.
+~~~bash
+cd -P /opt/InstallScripts &&
+sudo sh ./scripts/install-sentinel.sh 30001 MyRedisHA redis-primary.internal 3001 --bind 0.0.0.0
+~~~
+
+Keep `MyRedisHA`, the primary address and port identical on all three VMs. `--bind` controls the local Sentinel listener. Use that VM’s IP to restrict it to one interface.
+
+**Sentinel hostnames require Redis 6.2 or later.** Older versions require an IP. Only hostname targets enable `sentinel resolve-hostnames yes` and `sentinel announce-hostnames yes`. Check that clients accept names in Sentinel replies and that every node can resolve them. After failover a replica may be identified by IP unless it advertised a hostname.
 
 **Single-VM test** — for the loopback Redis example, use this instead. One Sentinel cannot meet quorum two.
 
@@ -274,15 +290,15 @@ For the shared-password loopback alternative, append `--redis-password-file /run
 
 #### Sentinel installation options
 
-Use `install-sentinel.sh PORT MASTER_GROUP MASTER_IP MASTER_PORT [options]`. The same fresh arguments work with `gen-sentinel-settings.sh`.
+Use `install-sentinel.sh PORT MASTER_GROUP MASTER_HOST MASTER_PORT [options]`. The same fresh arguments work with `gen-sentinel-settings.sh`.
 
 | Argument or setting | Default | When to use it |
 |---|---|---|
 | `PORT` | Required | Local Sentinel port, for example `30001`. |
 | `MASTER_GROUP` | Required | Group name using ASCII letters, digits, dots, underscores or hyphens. |
-| `MASTER_IP MASTER_PORT` | Both required | Initial Redis primary’s private or loopback IP and Redis port. Never use a wildcard or Sentinel’s own endpoint. |
+| `MASTER_HOST MASTER_PORT` | Both required | Initial Redis primary’s IP or hostname (Redis 6.2+) and Redis port. Never use a wildcard or Sentinel’s own endpoint. |
 | Quorum | Fixed at `2` | Set by the template. No installer flag. |
-| `--bind IP` | `0.0.0.0` | Use `127.0.0.1` for loopback or the local private IP for one interface. |
+| `--bind IP` | `0.0.0.0` | One local IPv4 or IPv6 literal. Use `127.0.0.1` or `::1` for loopback, `0.0.0.0` for all IPv4 interfaces or `::` for all IPv6 interfaces. |
 | `--protected-mode=yes` or `--protected-mode=no` | `no` | Enabling it can reject unauthenticated remote connections and readiness probes. |
 | `--auth=none`, `--auth=password` or `--auth=acl` | None unless selected or inferred | Select how clients and peers authenticate to Sentinel. |
 | `--sentinel-password-file FILE` | Omitted | Shared Sentinel password or ACL client credential. Infers password mode if `--auth` is omitted. |
@@ -338,12 +354,17 @@ On each VM, expect two `active` lines.
 systemctl is-active redis_3001.service sentinel_30001.service
 ~~~
 
-**Three nodes.** Expect one primary, two connected replicas and three Sentinels agreeing on the primary. Verify Sentinel peer discovery and quorum. For Redis 7.2.17 or 8.12.2 with open listeners, run the read-only check as a regular user on an authorized host with matching `redis-cli`. For authenticated deployments use the [HA check with credentials](#post-installation-ha-check).
+**Three nodes.** Run on each VM using its listener address (add `-h` for a specific non-loopback bind). Use the configured Sentinel group.
 
 ~~~bash
-cd -P /opt/InstallScripts &&
-sh ./scripts/test-ha.sh MyRedisHA 10.0.0.11 10.0.0.12 10.0.0.13
+/usr/local/bin/redis-cli -p 3001 PING
+/usr/local/bin/redis-cli -p 3001 INFO replication
+/usr/local/bin/redis-cli -p 30001 SENTINEL get-master-addr-by-name MyRedisHA
+/usr/local/bin/redis-cli -p 30001 SENTINEL replicas MyRedisHA
+/usr/local/bin/redis-cli -p 30001 SENTINEL CKQUORUM MyRedisHA
 ~~~
+
+Expect `PONG`, one primary with two connected replicas, both replicas with `master_link_status:up`, all Sentinels agreeing on the primary, two healthy discovered replicas and `OK` from quorum checks. Inspect the results on all nodes. This is basic read-only verification, not automated topology or failover qualification.
 
 **Single VM.** For the loopback example, expect two `PONG` replies, then the memory limit in bytes and the active eviction policy.
 
@@ -362,7 +383,7 @@ For password-protected probes add `--askpass` to each Redis 8.12.2 CLI command. 
 
 - **Connection refused** — check the primary service, port and listener address.
 - **Timeout** — check private routes and firewall rules for TCP port `3001` from the requesting VM.
-- **DNS resolution failed** — check the private DNS record and VM resolver. Use the verified IP for installation.
+- **DNS resolution failed** — check the DNS record and VM resolver, then retry with the same hostname.
 - **Authentication failed** — check the username, password and permission to run `PING`.
 - **Protected mode rejected the connection** — verify authentication and the private listener configuration. Keep network restrictions in place.
 
@@ -386,33 +407,6 @@ namei -l /opt/InstallScripts/scripts/{install-redis,install-sentinel,gen-redis-s
 ~~~bash
 sudo systemctl status redis_3001.service sentinel_30001.service --no-pager
 ~~~
-
-## Post-installation HA check
-
-Run as a regular user on an authorized host with the trusted scripts and matching `redis-cli`. The check supports Redis 7.2.17 and 8.12.2, three distinct private or loopback IPv4 addresses, ports 3001 and 30001, and quorum two.
-
-Use the exact Sentinel group. Supply caller-owned credential files at `0400` or `0600` with absolute paths, no symlinks and only root- or caller-owned parents without group or other writes.
-
-~~~bash
-cd -P /opt/InstallScripts &&
-sh ./scripts/test-ha.sh MyRedisHA 10.0.0.11 10.0.0.12 10.0.0.13 \
-  --redis-ops-file "$HOME/.redis/redis-ops.pass" \
-  --sentinel-ops-file "$HOME/.redis/sentinel-ops.pass"
-~~~
-
-| HA check argument | Requirement or default |
-|---|---|
-| `MASTER_GROUP IP1 IP2 IP3` | Required in this order. Supply the exact group and three distinct private or loopback IPv4 addresses in any order. |
-| `--redis-password-file FILE` or `--redis-ops-file FILE` | Choose one for shared or ACL Redis respectively. Omit for open Redis. |
-| `--sentinel-password-file FILE` or `--sentinel-ops-file FILE` | Choose one for shared or ACL Sentinel respectively. Open Sentinel monitoring ACL Redis also needs the operator file. Otherwise omit for open Sentinel. |
-| `--write-test` | Read-only by default. With approval, test temporary writes, replication and expiry. Avoid writes under memory pressure. |
-| `--app-password-file FILE` | Required only with both `--redis-ops-file` and `--write-test`. |
-| `--acl-prefix PREFIX` | Only for Redis ACL writes. Defaults to `redis`. Use the deployed prefix for `PREFIX-app` and `PREFIX:synthetic:ha:*`. |
-| `--help` | Use alone to print usage. |
-
-After an interruption, allow temporary keys to expire before retrying.
-
-Expect `Result: HA HEALTHY` and exit 0. Exit 1 means incomplete or failed checks. Exit 2 means invalid input or missing prerequisites. This snapshot does not test failover or establish production readiness. See the [qualification record](tests/docker/RESULTS.md) for tested releases.
 
 ## Service management
 

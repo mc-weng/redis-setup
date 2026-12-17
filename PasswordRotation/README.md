@@ -14,6 +14,8 @@ Keep credentials and inventory in trusted paths without symlinks. Use root-priva
 
 Confirm that Redis and Sentinel have crash logging disabled, that process core limits and actual host core collection are safe, and that no request tracing or external collectors can capture passwords. Verify the running services and protected configs before issuing live ACL commands. A retained deployment may need an independently planned rolling startup change to activate diagnostic controls. Preserve two healthy Sentinel voters and a healthy alternate replica during that work.
 
+**Check addresses before any rotation or migration.** The installers support more topologies than this controller. Verify that Sentinel discovery, Redis replica `master_host` values and live connections match the inventory’s private IPv4 addresses. Stop if you find hostnames, IPv6 or mixed representations. Sentinel-only rotation can change credentials without checking Redis replicas’ `master_host` values.
+
 Keep the trusted `InstallScripts` and `PasswordRotation` directories together on the controller. Use this inventory shape, replacing the example addresses, group and current authentication modes. Use exactly three distinct private IPv4 addresses and matching pinned root SSH targets. The allowed listener modes are `none`, `password` and `acl`.
 
 ~~~json

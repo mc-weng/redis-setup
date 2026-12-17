@@ -9,7 +9,9 @@ Build Redis from source and manage Redis and Sentinel as systemd services on Deb
 | Goal | Setup |
 | --- | --- |
 | Test on one isolated VM | Use the `--bind 127.0.0.1` examples in [Step 6](InstallScripts/README.md#6-install-redis) and [Step 7](InstallScripts/README.md#7-install-sentinel). A single Sentinel cannot reach the configured quorum of two. |
-| Run three private VMs | Use one primary, two replicas and one Sentinel per VM. Reserve a static private IPv4 address for each VM. Follow the [ACL examples](InstallScripts/README.md#authentication) for Redis and Sentinel. |
+| Run three VMs | Use one primary, two replicas and one Sentinel per VM. Prefer a private network and reserved static IPs. Follow the [ACL examples](InstallScripts/README.md#authentication) for Redis and Sentinel. |
+
+Use IPv4 or IPv6 literals for `--bind`. Replicas accept an IP or hostname with `slaveof` or `replicaof`. Sentinel requires Redis 6.2 or later to monitor a hostname. Test the same address you will install.
 
 **Check network access before starting services.** With no bind or authentication options, both installers listen on `0.0.0.0` with protected mode off and no password. Restrict access to the intended clients, peers and administrators.
 
@@ -33,9 +35,11 @@ Build Redis from source and manage Redis and Sentinel as systemd services on Deb
 | Task | Where to start |
 | --- | --- |
 | [Refresh scripts](InstallScripts/README.md#2-copy-the-installation-files) | Follow Steps 2 and 4. Pause maintenance and credential changes before replacing the tree. Re-enter `/opt/InstallScripts` in each shell afterward. |
-| [Check HA](InstallScripts/README.md#post-installation-ha-check) | `test-ha.sh` checks Redis 7.2.17 or 8.12.2 on port `3001`, Sentinel on `30001` and quorum two. It is read-only unless you pass `--write-test`. |
-| [Rotate credentials or migrate to ACLs](PasswordRotation/README.md) | For managed Redis 7/8 deployments on three VMs, keep `PasswordRotation/` and `InstallScripts/` together on one trusted Linux controller with Bash, Python 3.9+ and OpenSSH. |
+| [Check HA](InstallScripts/README.md#post-installation-ha-check) | `test-ha.sh` requires three distinct private or loopback IPv4 addresses, Redis 7.2.17 or 8.12.2 on port `3001`, Sentinel on `30001` and quorum two. It is read-only unless you pass `--write-test`. |
+| [Rotate credentials or migrate to ACLs](PasswordRotation/README.md) | For managed Redis 7/8 deployments on three distinct private IPv4 addresses, keep `PasswordRotation/` and `InstallScripts/` together on one trusted Linux controller with Bash, Python 3.9+ and OpenSSH. |
 | [Uninstall or restore](InstallScripts/README.md#uninstallation-and-restoration) | Uninstalling retains data, credentials and configuration. Restored services stay stopped until you verify the dataset and role and start them. |
+
+Both management tools require matching numeric IPv4 addresses throughout the topology. Do not use them for hostname, IPv6 or mixed deployments. Check the [rotation prerequisites](PasswordRotation/README.md) before any credential change.
 
 Keep passwords, inventories, rendered configurations, database files and rotation journals outside the repository. Preserve the original credential files and journals through [rotation recovery](PasswordRotation/README.md#recovery).
 

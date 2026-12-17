@@ -218,10 +218,26 @@ for MAJOR in 5 6 7 8; do
         grep -qx 'Wants=network-online.target' "$work/redis_3001.service"
         grep -qx "protected-mode $mode" "$config"
     done
-    for invalid in :: '*' 8.8.8.8; do
-        expect_rejected 'Expected a private or loopback IP literal' "${args[@]}" --bind "$invalid"
+    for bind in :: 0:0:0:0:0:0:0:0 192.0.2.21 2001:DB8::21; do
+        setup_render "$work" "${args[@]}" --bind "$bind"
+        grep -Fxq "bind $bind" "$config"
+        readiness_host=$bind
+        case $bind in ::|0:0:0:0:0:0:0:0) readiness_host=::1 ;; esac
+        grep -Fq " readiness $readiness_host 3001 " "$work/redis_3001.service"
     done
-    expect_rejected 'Expected a private or loopback IP literal' 'replicaof 0.0.0.0 3002' "${args[@]}" --password-file "$redis_pass"
+    for invalid in '*' localhost cache.internal 999.0.0.1 2001:db8:::1 '::1%p' '127.0.0.1 ::1'; do
+        expect_rejected 'IPv4 or IPv6 literal' "${args[@]}" --bind "$invalid"
+    done
+    directive=replicaof
+    [[ $MAJOR != 5 ]] || directive=slaveof
+    for spelling in slaveof replicaof; do
+        for upstream in primary redis-primary.internal Primary.Example. 127.cache.example 192.0.2.11 2001:db8::11; do
+            setup_render "$work" "$spelling $upstream 3001" "${args[@]}" --bind 0.0.0.0
+            grep -Fxq "$directive $upstream 3001" "$config"
+            grep -Fxq 'Wants=network-online.target' "$work/redis_3001.service"
+        done
+    done
+    expect_rejected 'unicast upstream' 'replicaof 0.0.0.0 3002' "${args[@]}" --password-file "$redis_pass"
     expect_rejected 'upstream endpoint matches' 'replicaof fd00:0:0:0:0:0:0:1 3001' "${args[@]}" --bind FD00::1
     setup_render "$work" 'replicaof fd00::2 3001' "${args[@]}" --bind fd00::1
     expect_rejected 'upstream endpoint matches' 'replicaof 127.0.0.1 3001' "${args[@]}" --password-file "$redis_pass"
@@ -234,6 +250,9 @@ for MAJOR in 5 6 7 8; do
     grep -qx 'Wants=network-online.target' "$work/redis_3001.service"
     local_ipv4='synthetic matching local address'
     expect_rejected 'upstream endpoint matches' 'replicaof 10.0.0.6 3001' "${args[@]}" --password-file "$redis_pass"
+    expect_rejected 'upstream endpoint matches' 'replicaof 2001:db8::2 3001' "${args[@]}" --bind ::
+    # A name on the listener port must never enter the local IP query.
+    setup_render "$work" 'slaveof redis-primary.internal 3001' "${args[@]}"
     local_ipv4=''
     case $MAJOR in
         5|6)
@@ -250,6 +269,23 @@ for MAJOR in 5 6 7 8; do
 done
 
 MAJOR=8 VERSION=8.0.1
+for invalid in :: 0:0:0:0:0:0:0:0 ::ffff:0.0.0.0 ::ffff:0:0 255.255.255.255 224.0.0.1 ff02::1; do
+    expect_rejected 'unicast upstream' "replicaof $invalid 3002" --persistence=cache
+done
+for invalid in '*' '::*' 0 0.0 0x0 127.1 0177.0.0.1 0x7f.0.0.1 999.0.0.1 1.2.3.4. 2001:db8::1::2 \
+    1:2:3:4:5:6:7:8:9 ::ffff:256.0.0.1 '[::1]' 'host:3001' -bad bad- a..b 'bad#name' 'x&y' 'x/y' \
+    'a"b' 'a\b' '$(true)' '%i' "$(printf '%064d' 0).example"; do
+    expect_rejected 'upstream IP address or hostname' "slaveof $invalid 3002" --persistence=cache
+done
+expect_rejected 'positional directive' $'slaveof host 3001\nsave ""' --persistence=cache
+expect_rejected 'Ports must' 'replicaof host 65536' --persistence=cache
+expect_rejected 'upstream endpoint matches' 'replicaof Localhost. 3001' --persistence=cache
+expect_rejected 'upstream endpoint matches' 'slaveof ::ffff:7f00:1 3001' --persistence=cache
+expect_rejected 'upstream endpoint matches' 'replicaof 0:0:0:0:0:0:0:1 3001' --persistence=cache --bind ::
+expect_rejected 'upstream endpoint matches' 'replicaof 2001:db8::c000:201 3001' --persistence=cache --bind 2001:DB8::192.0.2.1
+setup_render "$work" 'replicaof ::1 3001' --bind 0.0.0.0 --persistence=cache
+setup_render "$work" 'replicaof 127.0.0.1 3001' --bind :: --persistence=cache
+printf 'PASS upstream spelling, numeric ambiguity, injection and same-port checks\n'
 expect_rejected 'root-owned regular file' --persistence=cache --password-file "$work/protected/files/missing.pass"
 expect_rejected 'Specify --password-file only once.' --persistence=cache \
     --password-file "$work/protected/files/missing.pass" --password-file "$redis_pass"
@@ -287,7 +323,14 @@ ROLE=sentinel
 setup_paths 3001
 expect_rejected 'requires Redis v7 or v8' MyRedisHA 127.0.0.1 3002 --maxmemory 1gb
 config=$work/sentinel_3001.conf unit=$work/sentinel_3001.service
-expect_rejected 'Expected a private or loopback IP literal' MyRedisHA 0.0.0.0 3002
+for invalid in 0.0.0.0 :: ::ffff:0:0; do
+    expect_rejected 'unicast upstream' MyRedisHA "$invalid" 3002
+done
+for invalid in '' '*' 'bad name' $'host\rsave' $'host\nrequirepass x' 'cache&bad' 'host/1' 0x0 0000; do
+    expect_rejected 'upstream IP address or hostname' MyRedisHA "$invalid" 3002
+done
+expect_rejected 'upstream endpoint matches' MyRedisHA localhost 3001
+expect_rejected 'Ports must' MyRedisHA redis-primary.internal 0
 local_monitor=(MyRedisHA 127.0.0.1 3002)
 remote_monitor=(MyRedisHA 10.0.0.6 3002)
 setup_render "$work" "${local_monitor[@]}"
@@ -332,6 +375,20 @@ expect_rejected 'require Redis 5.0.1 or later' "${remote_monitor[@]}" "${redis_a
 expect_rejected 'require Redis 5.0.1 or later' "${remote_monitor[@]}" "${sentinel_auth[@]}"
 for VERSION in 5.0.1 5.0.9 6.0.0 6.2.0 7.0.0 8.12.2; do
     MAJOR=${VERSION%%.*}
+    for host in primary redis-primary.internal Primary.Example.; do
+        case $VERSION in
+            5.*|6.0.*) expect_rejected 'requires Redis 6.2' MyRedisHA "$host" 3002 ;;
+            *)
+                setup_render "$work" MyRedisHA "$host" 3002 --bind :: "${redis_auth[@]}"
+                [[ $(grep '^sentinel ' "$config" | head -n 3) == \
+                    $'sentinel resolve-hostnames yes\nsentinel announce-hostnames yes\nsentinel monitor MyRedisHA '"$host 3002 2" ]]
+                grep -Fq ' readiness ::1 3001 ' "$unit"
+                grep -Fxq 'sentinel auth-pass MyRedisHA "synthetic-redis-test-password"' "$config" ;;
+        esac
+    done
+    setup_render "$work" MyRedisHA 2001:db8::11 3002 --bind 192.0.2.12
+    grep -Fxq 'sentinel monitor MyRedisHA 2001:db8::11 3002 2' "$config"
+    if grep -q 'hostnames' "$config"; then exit 1; fi
     setup_render "$work" "${remote_monitor[@]}" "${redis_auth[@]}"
     grep -qx 'sentinel auth-pass MyRedisHA "synthetic-redis-test-password"' "$config"
     if grep -q '^requirepass ' "$config"; then exit 1; fi
@@ -494,6 +551,11 @@ check_retained_lifecycle() (
     setup_paths "$port"
     mkdir -p -- "$INSTANCE" "$META"
     printf 'protected-mode yes\nrequirepass "synthetic-retained-test-password"\n' > "$fixture/expected.conf"
+    if [[ $role == redis ]]; then
+        printf 'replicaof Redis-Primary.internal 3001\n' >> "$fixture/expected.conf"
+    else
+        printf 'sentinel resolve-hostnames yes\nsentinel announce-hostnames yes\nsentinel monitor MyRedisHA Redis-Primary.internal 3001 2\n' >> "$fixture/expected.conf"
+    fi
     printf '[Service]\nRestart=no\n' > "$fixture/expected.service"
     cp -- "$fixture/expected.conf" "$CONFIG"
     cp -- "$fixture/expected.service" "$META/unit.service"
@@ -533,6 +595,13 @@ check_retained_lifecycle() (
         exit 1
     fi
     [[ $output == *'Use only PORT to reinstall a retained instance.'* ]]
+    if (setup_install "$role" "$port" --bind ::) 2>/dev/null; then exit 1; fi
+    if [[ $role == redis ]]; then
+        if (setup_install redis "$port" 'replicaof another.internal 3001') 2>/dev/null; then exit 1; fi
+    else
+        if (setup_install sentinel "$port" MyRedisHA another.internal 3001) 2>/dev/null; then exit 1; fi
+    fi
+    cmp "$CONFIG" "$fixture/expected.conf"
     if [[ $role == redis ]]; then
         for limit in 0 16gb 6gb; do
             printf 'maxmemory %s\n' "$limit" > "$CONFIG"
@@ -589,6 +658,15 @@ check_retained_lifecycle() (
     setup_reconcile_readiness "$role" "$port"
     [[ $(grep -c '^LimitCORE=0$' "$UNIT") == 1 ]]
     cmp -- "$META/unit.service" "$UNIT"
+    for bind in 0.0.0.0 :: 192.0.2.11 2001:DB8::11; do
+        sed -i "s/^bind .*/bind $bind/" "$CONFIG"
+        setup_reconcile_readiness "$role" "$port"
+        case $bind in 0.0.0.0) probe=127.0.0.1 ;; ::) probe=::1 ;; *) probe=$bind ;; esac
+        grep -Fq " readiness $probe " "$UNIT"
+        cmp -- "$META/unit.service" "$UNIT"
+    done
+    sed -i 's/^bind .*/bind redis-primary.internal/' "$CONFIG"
+    if (setup_reconcile_readiness "$role" "$port") 2>/dev/null; then exit 1; fi
     printf 'PASS %s managed readiness reconciliation and interrupted replay\n' "$role"
 )
 
