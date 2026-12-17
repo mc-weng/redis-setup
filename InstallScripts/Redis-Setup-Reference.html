@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Redis Setup | Operator guide</title>
+<style>
+*{box-sizing:border-box}html{scroll-padding-top:1.5rem}
+body{margin:0;background:#fff;color:#1c3042;font:1rem/1.56 system-ui,sans-serif}
+.wrap{max-width:79rem;margin:auto;display:grid;grid-template-columns:17rem minmax(0,1fr);gap:3rem;padding:0 2rem}
+nav{position:sticky;top:0;align-self:start;max-height:100vh;overflow:auto;padding:2rem 0}
+nav a{display:block;padding:.3rem .6rem;font-weight:600;text-decoration:none;border-radius:.3rem}
+nav .steps{margin:.25rem 0 .75rem .6rem;border-left:2px solid #cee2e8}
+.steps a{font-size:.88rem;font-weight:400;color:#425765}
+a{color:#00616c;text-underline-offset:3px}nav a:hover,nav a:focus-visible{background:#e4f4f4}
+:focus-visible{outline:2px solid #06808b;outline-offset:2px}
+main{min-width:0;padding-bottom:4rem}h1,h2,h3{line-height:1.25;letter-spacing:-.02em}
+h1{margin:2rem 0 0;font-size:2.2rem}h2{font-size:1.6rem;margin:0 0 .85rem}h3{font-size:1.15rem;margin:1.75rem 0 .5rem}
+section{margin-top:2rem;border-top:1px solid #d6e2e6;padding-top:1.6rem}
+h2:target,h3:target{color:#00616c;text-decoration:underline;text-underline-offset:5px}
+p,ul,ol{margin:.65rem 0;max-width:80ch}li{margin:.45rem 0}
+code{font:.92em/1.55 ui-monospace,Consolas,monospace;background:#edf3f5;border-radius:.2rem;padding:.08em .2em;overflow-wrap:anywhere}
+pre{background:#142d3f;color:#f3fbff;padding:1rem 1.15rem;overflow:auto;border-radius:.45rem;margin:1rem 0;line-height:1.45}
+pre code{background:none;padding:0;overflow-wrap:normal;user-select:all}
+.table{overflow:auto}table{border-collapse:collapse;width:100%;font-size:.94rem}td,th{padding:.65rem;text-align:left;vertical-align:top;border-bottom:1px solid #d8e3e8}th{background:#ebf3f4}
+@media(max-width:850px){.wrap{display:block;padding:0 1rem}nav{position:static;display:flex;flex-wrap:wrap;padding:1rem 0;font-size:.9rem}nav .steps{display:none}h1{margin-top:1rem}}
+@media print{nav{display:none}.wrap{display:block}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#fff;color:#000;border:1px solid #ccc}pre,table{break-inside:avoid}h2,h3{break-after:avoid}}
+@media screen{
+  .sample{display:flex;flex-direction:row-reverse;align-items:flex-start;gap:.625rem;margin:1rem 0;background:#142d3f;border-radius:.45rem}
+  .sample pre{flex:1;min-width:0;margin:0;padding:.875rem 0 .875rem 1rem}
+  .sample button{flex:none;min-width:4rem;max-width:40%;min-height:1.875rem;margin:.625rem .625rem .625rem 0;padding:.25rem .5rem;cursor:pointer;font:600 .8rem system-ui;color:#dbeaf1;background:#213d50;border:1px solid #547082;border-radius:.3rem}
+  .sample button:hover{background:#305368}
+  .sample button:focus-visible{outline-color:#81e6d9}
+  .sample button.copied{color:#adf5df;background:#174842;border-color:#518b83}
+}
+@media screen and (pointer:coarse){
+  .sample button{min-height:2.75rem;margin:.25rem .375rem .25rem 0}
+}
+@media print{.sample button{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav aria-label="Operator guide">
+<a href="#fresh-installation">Install</a>
+<div class="steps">
+<a href="#1-install-prerequisites">1. Install prerequisites</a>
+<a href="#2-copy-the-installation-files">2. Copy the installation files</a>
+<a href="#3-build-redis">3. Build Redis</a>
+<a href="#4-prepare-or-refresh-installation-scripts">4. Prepare or Refresh Installation Scripts</a>
+<a href="#5-optimize-the-operating-system">5. Optimize the operating system</a>
+<a href="#6-install-redis">6. Install Redis</a>
+<a href="#7-install-sentinel">7. Install Sentinel</a>
+<a href="#8-enable-services-at-boot">8. Enable services at boot</a>
+<a href="#9-configure-log-rotation">9. Configure log rotation</a>
+<a href="#10-verify-installation">10. Verify installation</a>
+</div><a href="#2-copy-the-installation-files">Refresh scripts</a>
+<a href="#6-install-redis">Redis</a>
+<a href="#7-install-sentinel">Sentinel</a>
+<a href="#authentication">Authentication</a>
+<a href="#troubleshooting">Troubleshoot</a>
+<a href="#post-installation-ha-check">HA check</a>
+<a href="#service-management">Services</a>
+<a href="#uninstallation-and-restoration">Uninstall &amp; restore</a>
+</nav>
+<main>
+<h1>Redis Setup</h1>
+<section>
+<span id="install"></span>
+<h2 id="fresh-installation">Fresh installation</h2>
+<p>Use Bash on a Debian or Ubuntu VM with systemd and sudo. Run one exact Redis release (5–8) per VM. Stop on any error.</p>
+<p><strong>Choose your deployment first.</strong> For three nodes, complete Steps 1–5 on each private VM. Replace the example addresses with your own. Restrict ingress and egress to approved clients, peers and management hosts before starting either service. Never expose ports 3001 or 30001 publicly. For a single isolated VM, choose the loopback commands in Steps 6–7.</p>
+<p><strong>Three-node addressing.</strong> Reserve a <strong>static private IPv4 address</strong> for each VM so its address stays fixed. A <strong>dynamic private IP</strong> can change, leaving replicas and Sentinels pointed at an old address. A <strong>private DNS hostname</strong> resolves to an address, but neither installer accepts hostnames for <code>--bind</code>, the replica upstream or the Sentinel monitoring target.</p>
+<p>Optionally check the primary’s private DNS name from each VM (substitute your hostname). Confirm the result matches the reserved primary IP and use that IP in the commands.</p>
+<pre tabindex="0"><code>getent ahostsv4 redis-primary.internal</code></pre>
+<span id="vm-prerequisites"></span>
+<h3 id="1-install-prerequisites">1. Install prerequisites</h3>
+<p>On each VM, confirm PID 1 is systemd and allow outbound HTTPS to download.redis.io and raw.githubusercontent.com. Provide space for compilation and tests on an executable <code>/tmp</code>.</p>
+<pre tabindex="0"><code>sudo apt update &amp;&amp;
+sudo apt install -y build-essential tcl wget ca-certificates iproute2 logrotate pkg-config \
+  coreutils util-linux procps passwd tar gzip diffutils findutils</code></pre>
+<h3 id="2-copy-the-installation-files">2. Copy the installation files</h3>
+<p>Use your preferred secure transfer method. Copy the latest reviewed <code>scripts/</code> and <code>templates/</code> from the same release into a private <code>$HOME/InstallScripts/</code> on the VM. Verify the source, use Linux line endings and exclude symlinks, generated files, credentials, logs and operational state.</p>
+<p>For a refresh, keep the clean, reviewed copy unchanged. Use a filesystem that supports directory renames under <code>/opt</code>. Skip to <a href="#4-prepare-or-refresh-installation-scripts">Step 4</a>. Wait for paused operations to finish and leave the old directory in every shell before replacement. Stop after Step 4 and run <code>cd -P /opt/InstallScripts</code> in each session before resuming work.</p>
+<h3 id="3-build-redis">3. Build Redis</h3>
+<p>As your normal login user, run the tested build. It verifies the archive checksum and uses sudo only to publish the binaries. Use <code>build.sh MAJOR.MINOR.PATCH [--skip-tests]</code> for Redis 5, 6, 7 or 8, or <code>build.sh --help</code> for usage.</p>
+<pre tabindex="0"><code>cd -P "$HOME/InstallScripts" &amp;&amp;
+sh ./scripts/build.sh 8.12.2</code></pre>
+<p>Expect both upstream suites to pass or a tested build of the same version to be reused. For a scripts-only update, go directly to <a href="#4-prepare-or-refresh-installation-scripts">step 4</a>.</p>
+<p><strong>Optional alternative.</strong> Use this instead of the standard command only if you accept an unqualified new build. It never upgrades a skipped result to passed. To qualify a skipped or unknown build, run the standard command for the installed version.</p>
+<pre tabindex="0"><code>cd -P "$HOME/InstallScripts" &amp;&amp;
+sh ./scripts/build.sh 8.12.2 --skip-tests</code></pre>
+<span id="refresh"></span><span id="refresh-scripts"></span><span id="4-prepare-the-trusted-directory"></span>
+<span id="trusted-tree"></span>
+<h3 id="4-prepare-or-refresh-installation-scripts">4. Prepare or Refresh Installation Scripts</h3>
+<p>On the VM, run as your normal login user:</p>
+<pre tabindex="0"><code>cd -P "$HOME/InstallScripts" &amp;&amp;
+sh ./scripts/prepare.sh</code></pre>
+<p>This prepares or refreshes <code>/opt/InstallScripts</code> and automatically backs up existing installation scripts.</p>
+<p>Before refreshing, pause all build, installation, removal, configuration generation, refresh, rotation and migration operations. Running Redis and Sentinel services may remain active.</p>
+<p>Expected output:</p>
+<pre tabindex="0"><code class="language-text">Ready: /opt/InstallScripts</code></pre>
+<p>Existing Redis binaries, configurations and data remain unchanged. No rebuild is required for a scripts-only refresh.</p>
+<p>Successful preparation does not validate the Redis binary publication.</p>
+<span id="optimize"></span>
+<h3 id="5-optimize-the-operating-system">5. Optimize the operating system</h3>
+<p>Run on each VM approved for host-wide memory and network tuning. This also enables the transparent huge page settings at boot.</p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sudo sh ./scripts/optimize_os.sh</code></pre>
+<span id="services"></span>
+<h3 id="6-install-redis">6. Install Redis</h3>
+<p>Choose one Redis 7/8 example per fresh instance. For a single VM, use loopback and skip replication. On Redis 5/6, omit <code>--maxmemory</code> and <code>--persistence</code> and use open or shared-password mode.</p>
+<p><strong>Before starting</strong>, substitute your reserved private IPs and restrict access. The password-free commands listen on all IPv4 interfaces without protected mode. Any reachable client can issue commands. Use only on an isolated, firewalled network. For networked Redis 7/8, use the <a href="#authentication">ACL examples</a>.</p>
+<p><strong>Primary — run on <code>10.0.0.11</code>.</strong></p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sudo sh ./scripts/install-redis.sh 3001 --bind 0.0.0.0 --maxmemory 4gb --persistence=cache</code></pre>
+<p id="verify-primary-connectivity"><strong>Verify connectivity — run on both replica VMs.</strong></p>
+<pre tabindex="0"><code>/usr/local/bin/redis-cli -h 10.0.0.11 -p 3001 PING</code></pre>
+<p>Expected output: <code>PONG</code></p>
+<p>For authenticated Redis, use the appropriate credentials. See <a href="#authentication">Authentication</a>.</p>
+<p><strong>Proceed only when both replica VMs return <code>PONG</code> without authentication errors.</strong> If authentication fails, stop even if <code>PONG</code> follows. See <a href="#troubleshooting">Troubleshooting</a> for any failure.</p>
+<p><strong>Replica — run on <code>10.0.0.12</code> and <code>10.0.0.13</code>.</strong></p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sudo sh ./scripts/install-redis.sh 3001 "slaveof 10.0.0.11 3001" --bind 0.0.0.0 --maxmemory 4gb --persistence=cache</code></pre>
+<p>Both <code>slaveof</code> and <code>replicaof</code> are supported. Keep the primary IP in the quoted argument.</p>
+<p><strong>Single-VM test</strong> — listen only on loopback.</p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sudo sh ./scripts/install-redis.sh 3001 --bind 127.0.0.1 --persistence=cache</code></pre>
+<h4 id="redis-installation-options">Redis installation options</h4>
+<p>Use <code>install-redis.sh PORT ["slaveof IP PORT"] [options]</code>. Supply each option once, using the spaces or equals signs shown. The same fresh arguments work with <code>gen-redis-settings.sh</code>.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>Argument or setting</th><th>Default</th><th>When to use it</th></tr>
+</thead><tbody>
+<tr><td><code>PORT</code></td><td>Required</td><td>Listener port, for example <code>3001</code>.</td></tr>
+<tr><td><code>"slaveof IP PORT"</code> or <code>"replicaof IP PORT"</code></td><td>Primary</td><td>For a replica, supply one quoted argument immediately after <code>PORT</code>. Use the upstream primary’s address and port.</td></tr>
+<tr><td><code>--bind IP</code></td><td><code>0.0.0.0</code></td><td><code>--bind 127.0.0.1</code> for loopback, <code>--bind 0.0.0.0</code> for all IPv4 interfaces or <code>--bind PRIVATE_IP</code> for a specific local address.</td></tr>
+<tr><td><code>--protected-mode=yes</code> or <code>--protected-mode=no</code></td><td><code>no</code></td><td>Enabling it can reject unauthenticated remote connections and readiness probes.</td></tr>
+<tr><td><code>--maxmemory SIZE</code></td><td>70% of total host RAM per fresh 7/8 instance</td><td>Optional on 7/8. Redis 5/6 uses the template’s <code>16gb</code> limit and rejects this flag.</td></tr>
+<tr><td>Eviction policy</td><td><code>volatile-ttl</code></td><td>Only expiring keys are eligible, shortest TTL first. Writes can fail when none qualify. No installer flag.</td></tr>
+<tr><td><code>--persistence=cache</code> or <code>--persistence=rdb</code></td><td>Required on 7/8</td><td>Choose one. Redis 5/6 rejects this flag and uses the release’s save schedule. Verify the active policy.</td></tr>
+<tr><td><code>--auth=none</code>, <code>--auth=password</code> or <code>--auth=acl</code></td><td>None unless selected or inferred</td><td>Named ACL provisioning requires Redis 7/8 and explicit <code>--auth=acl</code>.</td></tr>
+<tr><td><code>--password-file FILE</code></td><td>Omitted</td><td>Required for shared passwords. Infers password mode when <code>--auth</code> is omitted. Also supplies replication authentication.</td></tr>
+<tr><td><code>--acl-prefix PREFIX</code></td><td><code>redis</code> for fresh ACLs</td><td>Optional with ACL mode. Use the same prefix across nodes.</td></tr>
+<tr><td><code>--app-password-file FILE</code>, <code>--replication-password-file FILE</code>, <code>--monitoring-password-file FILE</code>, <code>--ops-password-file FILE</code></td><td>No default files</td><td>All four required for ACL mode on both primary and replicas. Supply distinct application, replication, monitor and Redis operator credentials.</td></tr></tbody></table></div>
+<p>For both installers use decimal ports from 1 to 65535 without leading zeros. Local listeners must meet the host’s unprivileged port threshold. Use private or loopback IPv4 or unique-local or loopback IPv6 literals. Only a listener may use <code>0.0.0.0</code>. Never target the instance itself.</p>
+<h4 id="cache-and-rdb-persistence">Cache and RDB persistence</h4>
+<p>For Redis 7/8, <strong>omit <code>--maxmemory</code> for automatic allocation</strong>. Replace <code>--persistence=cache</code> with <code>--persistence=rdb</code> for scheduled snapshots. Choose one alternative below for a fresh primary. All four omit <code>--bind</code> and authentication. Use them only on an isolated, firewalled network. The explicit cache example has the same effect as the primary command above.</p>
+<p><strong>Cache — automatic memory allocation</strong></p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sudo sh ./scripts/install-redis.sh 3001 --persistence=cache</code></pre>
+<p><strong>Cache — explicit memory allocation</strong></p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sudo sh ./scripts/install-redis.sh 3001 --maxmemory 4gb --persistence=cache</code></pre>
+<p><strong>RDB — automatic memory allocation</strong></p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sudo sh ./scripts/install-redis.sh 3001 --persistence=rdb</code></pre>
+<p><strong>RDB — explicit memory allocation</strong></p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sudo sh ./scripts/install-redis.sh 3001 --maxmemory 4gb --persistence=rdb</code></pre>
+<p>Both modes disable AOF and can load an existing RDB. Cache disables scheduled snapshots. RDB uses <code>save 3600 1 300 100 60 10000</code> (seconds and minimum changes per pair).</p>
+<h4 id="memory-limits">Memory limits</h4>
+<p><code>4gb</code> means <strong>4 GiB</strong> (4,294,967,296 bytes). Use positive whole bytes or a case-insensitive suffix of <code>b</code>, decimal <code>k/m/g</code> or binary <code>kb/mb/gb</code>. Percentages and fractions are invalid. The automatic limit is calculated once. Resizing or reinstalling preserves it. Leave headroom for snapshots, replication, other instances and service limits.</p>
+<h4 id="authentication">Authentication</h4>
+<p>For networked installations use named ACL accounts on Redis 7/8. Authentication does not encrypt traffic. Restrict access to approved clients, peers and management hosts, including endpoints discovered after failover.</p>
+<p><strong>Authenticated connectivity.</strong> For the <a href="#verify-primary-connectivity">Step 6 check</a>, choose one command with Redis 8.12.2 CLI. Enter the password at the hidden prompt. Adjust <code>redis-</code> if you use a custom ACL prefix.</p>
+<p>Shared password — use the Redis password on each VM being checked.</p>
+<pre tabindex="0"><code>/usr/local/bin/redis-cli -h 10.0.0.11 -p 3001 --askpass PING</code></pre>
+<p>Replica ACL — run on both replicas before installing Redis there.</p>
+<pre tabindex="0"><code>/usr/local/bin/redis-cli -h 10.0.0.11 -p 3001 --user redis-repl --askpass PING</code></pre>
+<p>Sentinel ACL — run on all three VMs before installing Sentinel.</p>
+<pre tabindex="0"><code>/usr/local/bin/redis-cli -h 10.0.0.11 -p 3001 --user redis-monitor --askpass PING</code></pre>
+<p>On each VM use a private root-owned directory such as <code>/run/redis-bootstrap</code> at <code>0700</code>. Supply absolute paths to root-owned regular files at <code>0600</code> or <code>0400</code>. All parents must be root-owned without group or other writes. No symlinks or <code>..</code> components. Keep secrets out of commands, environment variables, logs and source control.</p>
+<p>Provision one random single-line value per file using your secure credential process. Reuse a role’s value across nodes, never across roles. Keep a protected durable copy because <code>/run</code> clears at reboot.</p>
+<p><strong>ACL credentials.</strong> 22–512 ASCII letters, digits, underscores or hyphens. Before activation, verify that crash and diagnostic collectors cannot expose credentials. An empty or piped <code>/proc/sys/kernel/core_pattern</code> blocks activation.</p>
+<p><strong>Shared passwords.</strong> 1–512 ASCII letters, digits or <code>._~!@%+=:,-</code>. Sentinel password options require 5.0.1 or later. Redis 5.0.9 may expose AUTH through monitoring or slow logs.</p>
+<p>The default prefix <code>redis</code> creates <code>redis-app</code>, <code>redis-repl</code>, <code>redis-monitor</code>, <code>redis-sentinel-client</code> and <code>redis-sentinel-peer</code>. Give applications only the application and discovery credentials. The operators stay <code>redis-ops</code> and <code>sentinel-ops</code>. Check that the restricted application commands and <code>redis:synthetic:*</code> namespace fit your workload.</p>
+<p>Use <code>--acl-prefix orders</code> on both applicable tiers for <code>orders-app</code> and <code>orders:synthetic:*</code>. Use 1–47 case-sensitive ASCII letters, digits, underscores or hyphens, starting with a letter or digit. Supply the same prefix on new members and functional ACL checks. Keep the original master name. Never rename existing users or keys during reinstall or <a href="../PasswordRotation/README.md">credential rotation</a>.</p>
+<p>For a shared-password loopback installation, append <code>--password-file /run/redis-bootstrap/redis.pass</code> to the single-VM Redis command before running it.</p>
+<p><strong>Private three-node ACL alternative</strong> — provision the same seven files on each VM under <code>/run/redis-bootstrap</code> (<code>app.pass</code>, <code>repl.pass</code>, <code>monitor.pass</code>, <code>redis-ops.pass</code>, <code>client.pass</code>, <code>peer.pass</code> and <code>sentinel-ops.pass</code>). Use these commands instead of the open examples. The default prefix is <code>redis</code>.</p>
+<p>On the primary:</p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sudo sh ./scripts/install-redis.sh 3001 --bind 10.0.0.11 --persistence=cache --auth=acl \
+  --app-password-file /run/redis-bootstrap/app.pass \
+  --replication-password-file /run/redis-bootstrap/repl.pass \
+  --monitoring-password-file /run/redis-bootstrap/monitor.pass \
+  --ops-password-file /run/redis-bootstrap/redis-ops.pass</code></pre>
+<p>Run the <a href="#verify-primary-connectivity">primary connectivity check</a> with the replication account before installing the ACL replicas.</p>
+<p>On each replica, use its own address after <code>--bind</code>. Change <code>10.0.0.12</code> to <code>10.0.0.13</code> on the second replica.</p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sudo sh ./scripts/install-redis.sh 3001 "replicaof 10.0.0.11 3001" \
+  --bind 10.0.0.12 --persistence=cache --auth=acl \
+  --app-password-file /run/redis-bootstrap/app.pass \
+  --replication-password-file /run/redis-bootstrap/repl.pass \
+  --monitoring-password-file /run/redis-bootstrap/monitor.pass \
+  --ops-password-file /run/redis-bootstrap/redis-ops.pass</code></pre>
+<p>Expect <code>redis_3001 is running.</code> The installers manage the dedicated <code>redis</code> and <code>redis-sentinel</code> non-login accounts, groups, private configurations, logs and systemd units. Do not manually create accounts, grant sudo, add supplementary groups or change instance ownership.</p>
+<h3 id="7-install-sentinel">7. Install Sentinel</h3>
+<p><strong>Before installing Sentinel</strong>, repeat the <a href="#verify-primary-connectivity">Step 6 connectivity check</a> from <strong>all three VMs</strong>, including the primary. Use the <a href="#authentication">Redis monitoring credentials</a> when required. Stop unless all three checks pass.</p>
+<p><strong>Run on all three nodes.</strong> Install one Sentinel per VM. Use this password-free command only on an isolated, firewalled network. Never expose Sentinel publicly.</p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sudo sh ./scripts/install-sentinel.sh 30001 MyRedisHA 10.0.0.11 3001 --bind 0.0.0.0</code></pre>
+<p>Keep <code>MyRedisHA</code> and the <strong>monitored Redis address</strong> <code>10.0.0.11:3001</code> identical on all three VMs. <code>--bind 0.0.0.0</code> opens the <strong>local Sentinel listener</strong> on port <code>30001</code> on all IPv4 interfaces. To restrict it, use that VM’s private IP for <code>--bind</code>.</p>
+<p><strong>Single-VM test</strong> — for the loopback Redis example, use this instead. One Sentinel cannot meet quorum two.</p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sudo sh ./scripts/install-sentinel.sh 30001 MyRedisHA 127.0.0.1 3001 --bind 127.0.0.1</code></pre>
+<p>For the shared-password loopback alternative, append <code>--redis-password-file /run/redis-bootstrap/redis.pass --sentinel-password-file /run/redis-bootstrap/sentinel.pass</code> before running the command.</p>
+<h4 id="sentinel-installation-options">Sentinel installation options</h4>
+<p>Use <code>install-sentinel.sh PORT MASTER_GROUP MASTER_IP MASTER_PORT [options]</code>. The same fresh arguments work with <code>gen-sentinel-settings.sh</code>.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>Argument or setting</th><th>Default</th><th>When to use it</th></tr>
+</thead><tbody>
+<tr><td><code>PORT</code></td><td>Required</td><td>Local Sentinel port, for example <code>30001</code>.</td></tr>
+<tr><td><code>MASTER_GROUP</code></td><td>Required</td><td>Group name using ASCII letters, digits, dots, underscores or hyphens.</td></tr>
+<tr><td><code>MASTER_IP MASTER_PORT</code></td><td>Both required</td><td>Initial Redis primary’s private or loopback IP and Redis port. Never use a wildcard or Sentinel’s own endpoint.</td></tr>
+<tr><td>Quorum</td><td>Fixed at <code>2</code></td><td>Set by the template. No installer flag.</td></tr>
+<tr><td><code>--bind IP</code></td><td><code>0.0.0.0</code></td><td>Use <code>127.0.0.1</code> for loopback or the local private IP for one interface.</td></tr>
+<tr><td><code>--protected-mode=yes</code> or <code>--protected-mode=no</code></td><td><code>no</code></td><td>Enabling it can reject unauthenticated remote connections and readiness probes.</td></tr>
+<tr><td><code>--auth=none</code>, <code>--auth=password</code> or <code>--auth=acl</code></td><td>None unless selected or inferred</td><td>Select how clients and peers authenticate to Sentinel.</td></tr>
+<tr><td><code>--sentinel-password-file FILE</code></td><td>Omitted</td><td>Shared Sentinel password or ACL client credential. Infers password mode if <code>--auth</code> is omitted.</td></tr>
+<tr><td><code>--sentinel-peer-password-file FILE</code></td><td>Omitted</td><td>Required with the client and operator files for Sentinel ACL mode.</td></tr>
+<tr><td><code>--ops-password-file FILE</code></td><td>Omitted</td><td>Sentinel operator credential for ACL mode or an open Sentinel monitoring ACL Redis.</td></tr>
+<tr><td><code>--redis-auth=none</code>, <code>--redis-auth=password</code> or <code>--redis-auth=acl</code></td><td>None unless selected or inferred</td><td>Match Redis authentication independently of the Sentinel listener.</td></tr>
+<tr><td><code>--redis-password-file FILE</code></td><td>Omitted</td><td>Redis shared password or ACL monitor credential. Infers password mode if <code>--redis-auth</code> is omitted.</td></tr>
+<tr><td><code>--acl-prefix PREFIX</code></td><td><code>redis</code> for fresh ACLs</td><td>Allowed with <code>--auth=acl</code> or <code>--redis-auth=acl</code>. Match the deployed prefix.</td></tr></tbody></table></div>
+<p>Sentinel credentials require Redis 5.0.1 or later. Redis 7/8 supports all nine listener combinations. Select ACL modes explicitly. Use the protected files prepared in Step 6 and keep the two operator credentials distinct.</p>
+<p>Open Sentinel monitoring ACL Redis requires explicit <code>--auth=none</code> and <code>--ops-password-file FILE</code>. Open Sentinel can expose control or peer actions. Shared Sentinel passwords grant client and peer access. Use mixed or legacy modes only with explicit approval.</p>
+<p><strong>Private three-node ACL alternative</strong> — run on all three VMs with each VM’s own <code>--bind</code> address. Use <code>10.0.0.12</code> and <code>10.0.0.13</code> on the replicas. Keep the monitored primary at <code>10.0.0.11</code>.</p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sudo sh ./scripts/install-sentinel.sh 30001 MyRedisHA 10.0.0.11 3001 --bind 10.0.0.11 \
+  --redis-auth=acl --redis-password-file /run/redis-bootstrap/monitor.pass \
+  --auth=acl --sentinel-password-file /run/redis-bootstrap/client.pass \
+  --sentinel-peer-password-file /run/redis-bootstrap/peer.pass \
+  --ops-password-file /run/redis-bootstrap/sentinel-ops.pass</code></pre>
+<p>Expect <code>sentinel_30001 is running.</code> Continue with Steps 8–10 on each VM.</p>
+<span id="boot"></span>
+<h3 id="8-enable-services-at-boot">8. Enable services at boot</h3>
+<p>Fresh services start immediately. Enable those that should start after reboot on each VM.</p>
+<pre tabindex="0"><code>sudo systemctl enable redis_3001.service sentinel_30001.service</code></pre>
+<h3 id="9-configure-log-rotation">9. Configure log rotation</h3>
+<p>If no existing rule covers these logs, install the bundled rule once. Confirm that the host includes the trusted <code>/etc/logrotate.d</code> directory and runs logrotate by timer or cron. If the destination exists, inspect it instead of overwriting it.</p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sudo test ! -e /etc/logrotate.d/redis-setup &amp;&amp;
+sudo test ! -L /etc/logrotate.d/redis-setup &amp;&amp;
+sudo install -T -o root -g root -m 0644 -- ./templates/logrotate/logrotate.conf /etc/logrotate.d/redis-setup</code></pre>
+<p>After rotation, confirm both services continue writing under <code>/var/log/redis</code>.</p>
+<h3 id="10-verify-installation">10. Verify installation</h3>
+<p>On each VM, expect two <code>active</code> lines.</p>
+<pre tabindex="0"><code>systemctl is-active redis_3001.service sentinel_30001.service</code></pre>
+<p><strong>Three nodes.</strong> Expect one primary, two connected replicas and three Sentinels agreeing on the primary. Verify Sentinel peer discovery and quorum. For Redis 7.2.17 or 8.12.2 with open listeners, run the read-only check as a regular user on an authorized host with matching <code>redis-cli</code>. For authenticated deployments use the <a href="#post-installation-ha-check">HA check with credentials</a>.</p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sh ./scripts/test-ha.sh MyRedisHA 10.0.0.11 10.0.0.12 10.0.0.13</code></pre>
+<p><strong>Single VM.</strong> For the loopback example, expect two <code>PONG</code> replies, then the memory limit in bytes and the active eviction policy.</p>
+<pre tabindex="0"><code>/usr/local/bin/redis-cli -h 127.0.0.1 -p 3001 PING
+/usr/local/bin/redis-cli -h 127.0.0.1 -p 30001 PING
+/usr/local/bin/redis-cli -p 3001 CONFIG GET maxmemory
+/usr/local/bin/redis-cli -p 3001 CONFIG GET maxmemory-policy</code></pre>
+<p>For password-protected probes add <code>--askpass</code> to each Redis 8.12.2 CLI command. For ACL administration add <code>--user redis-ops</code> or <code>--user sentinel-ops</code> as appropriate. Enter secrets at the hidden prompt.</p>
+</section>
+<section>
+<span id="receipt-recovery"></span>
+<h2 id="troubleshooting">Troubleshooting</h2>
+<p><strong>Primary connectivity failures.</strong> Correct the issue, then repeat the <a href="#verify-primary-connectivity">Step 6 check</a> from every required VM.</p>
+<ul>
+<li><strong>Connection refused</strong> — check the primary service, port and listener address.</li>
+<li><strong>Timeout</strong> — check private routes and firewall rules for TCP port <code>3001</code> from the requesting VM.</li>
+<li><strong>DNS resolution failed</strong> — check the private DNS record and VM resolver. Use the verified IP for installation.</li>
+<li><strong>Authentication failed</strong> — check the username, password and permission to run <code>PING</code>.</li>
+<li><strong>Protected mode rejected the connection</strong> — verify authentication and the private listener configuration. Keep network restrictions in place.</li>
+</ul>
+<p><strong>Interrupted preparation.</strong> Keep operations paused and leave the old directory in every shell. Inspect the printed staging path and <code>/opt/InstallScripts</code> before retrying. Restore that run’s <code>previous</code> directory only if the destination is absent, including no dangling link. Never overwrite a backup or change permissions recursively. If the state is unclear, stop and investigate. Run <code>cd -P /opt/InstallScripts</code> in each session before resuming work.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>Symptom</th><th>Likely cause</th><th>Action</th></tr></thead><tbody><tr><td>“Use sudo with a trusted root-owned script tree”</td><td>User-owned or writable path, or a symlink</td><td>Inspect the path below. Use the verified copy from <a href="#4-prepare-or-refresh-installation-scripts">step 4</a>.</td></tr><tr><td>VM still runs old scripts</td><td>Only the login workspace changed</td><td><a href="#4-prepare-or-refresh-installation-scripts">Refresh the entire tree</a> from one release.</td></tr><tr><td>“Redis publication record is invalid”</td><td>Old reader or malformed record</td><td>Compare the trusted scripts with the reviewed release. A current record contains the version, status and three ordered SHA-256 hashes (server, CLI, benchmark). Refresh only if scripts differ.</td></tr><tr><td>“Redis binaries differ from the publication record”</td><td>Checksum mismatch</td><td>Stop. Verify the release and provenance of the server, CLI and benchmark binaries.</td></tr><tr><td>Missing or incomplete record, unknown status or version mismatch</td><td>Interrupted or inconsistent publication</td><td>Preserve the installation and investigate before recovery. Never edit or delete <code>/usr/local/bin/.redis-setup-version</code> or replace binaries manually.</td></tr><tr><td>Service fails to start</td><td>Port conflict, invalid bind, unsafe account or failed readiness check</td><td>Inspect the affected unit and its private log. Correct the cause without broadening permissions. Check retained state before retrying.</td></tr></tbody></table></div>
+<p>Run only the relevant check on the affected VM. Expect real root-owned paths without group or other writes, and both units active. Keep diagnostic output private.</p>
+<pre tabindex="0"><code>namei -l /opt/InstallScripts/scripts/{install-redis,install-sentinel,gen-redis-settings}.sh</code></pre>
+<pre tabindex="0"><code>sudo systemctl status redis_3001.service sentinel_30001.service --no-pager</code></pre>
+</section>
+<section>
+<span id="test-ha"></span>
+<h2 id="post-installation-ha-check">Post-installation HA check</h2>
+<p>Run as a regular user on an authorized host with the trusted scripts and matching <code>redis-cli</code>. The check supports Redis 7.2.17 and 8.12.2, three distinct private or loopback IPv4 addresses, ports 3001 and 30001, and quorum two.</p>
+<p>Use the exact Sentinel group. Supply caller-owned credential files at <code>0400</code> or <code>0600</code> with absolute paths, no symlinks and only root- or caller-owned parents without group or other writes.</p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sh ./scripts/test-ha.sh MyRedisHA 10.0.0.11 10.0.0.12 10.0.0.13 \
+  --redis-ops-file "$HOME/.redis/redis-ops.pass" \
+  --sentinel-ops-file "$HOME/.redis/sentinel-ops.pass"</code></pre>
+<div class="table" tabindex="0"><table><thead><tr><th>HA check argument</th><th>Requirement or default</th></tr>
+</thead><tbody>
+<tr><td><code>MASTER_GROUP IP1 IP2 IP3</code></td><td>Required in this order. Supply the exact group and three distinct private or loopback IPv4 addresses in any order.</td></tr>
+<tr><td><code>--redis-password-file FILE</code> or <code>--redis-ops-file FILE</code></td><td>Choose one for shared or ACL Redis respectively. Omit for open Redis.</td></tr>
+<tr><td><code>--sentinel-password-file FILE</code> or <code>--sentinel-ops-file FILE</code></td><td>Choose one for shared or ACL Sentinel respectively. Open Sentinel monitoring ACL Redis also needs the operator file. Otherwise omit for open Sentinel.</td></tr>
+<tr><td><code>--write-test</code></td><td>Read-only by default. With approval, test temporary writes, replication and expiry. Avoid writes under memory pressure.</td></tr>
+<tr><td><code>--app-password-file FILE</code></td><td>Required only with both <code>--redis-ops-file</code> and <code>--write-test</code>.</td></tr>
+<tr><td><code>--acl-prefix PREFIX</code></td><td>Only for Redis ACL writes. Defaults to <code>redis</code>. Use the deployed prefix for <code>PREFIX-app</code> and <code>PREFIX:synthetic:ha:*</code>.</td></tr>
+<tr><td><code>--help</code></td><td>Use alone to print usage.</td></tr></tbody></table></div>
+<p>After an interruption, allow temporary keys to expire before retrying.</p>
+<p>Expect <code>Result: HA HEALTHY</code> and exit 0. Exit 1 means incomplete or failed checks. Exit 2 means invalid input or missing prerequisites. This snapshot does not test failover or establish production readiness. See the <a href="tests/docker/RESULTS.md">qualification record</a> for tested releases.</p>
+</section>
+<section>
+<span id="operation"></span>
+<h2 id="service-management">Service management</h2>
+<p>Start or stop one service at a time on the affected VM during approved maintenance. Stopping a primary can trigger failover.</p>
+<p>For Redis, run <code>sudo systemctl stop redis_3001.service</code> or <code>sudo systemctl start redis_3001.service</code>. Substitute <code>sentinel_30001.service</code> for Sentinel. Verify role, replication and quorum after each change.</p>
+<p>For an approved live change, use an operator connection on each affected node. <code>CONFIG SET maxmemory 6gb</code> takes effect immediately and can evict keys. Review other pending settings before <code>CONFIG REWRITE</code> persists them. Expect <code>OK</code> and verify after restart.</p>
+<h3 id="optional-configuration-generation">Optional configuration generation</h3>
+<p>To render files without installing services, use the same fresh installation arguments with the generators. Expect private output under <code>/opt/InstallScripts/generated/</code>. Existing output is never replaced.</p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sudo sh ./scripts/gen-redis-settings.sh 3001 --bind 127.0.0.1 --persistence=cache &amp;&amp;
+sudo sh ./scripts/gen-sentinel-settings.sh 30001 MyRedisHA 127.0.0.1 3001 --bind 127.0.0.1</code></pre>
+</section>
+<section>
+<span id="deployment-recovery"></span>
+<h2 id="uninstallation-and-restoration">Uninstallation and restoration</h2>
+<p>During maintenance, unregister the services on the intended VM. Both uninstallers take only the listener <code>PORT</code>. This retains accounts, data, credentials, configuration, Sentinel state and logs.</p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sudo sh ./scripts/uninstall-sentinel.sh 30001 &amp;&amp;
+sudo sh ./scripts/uninstall-redis.sh 3001</code></pre>
+<p>Restore the same release and service identities using the original listener port. The installer reuses the retained configuration, credentials and data. It does not apply fresh defaults or recalculate memory.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>Retained installation</th><th>Accepted installer arguments</th></tr>
+</thead><tbody>
+<tr><td>Redis or Sentinel 5/6</td><td><code>PORT</code> only</td></tr>
+<tr><td>Redis 7/8</td><td><code>PORT [--maxmemory SIZE] [--acl-prefix PREFIX]</code></td></tr>
+<tr><td>Sentinel 7/8</td><td><code>PORT [--acl-prefix PREFIX]</code></td></tr></tbody></table></div>
+<p>Optional values must match the saved configuration. Omit the prefix unless verifying a saved ACL prefix. Leave out fresh options, replication directives and Sentinel monitoring arguments. An already registered managed instance keeps its running or stopped state.</p>
+<pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
+sudo sh ./scripts/install-redis.sh 3001 &amp;&amp;
+sudo sh ./scripts/install-sentinel.sh 30001</code></pre>
+<p>Restored services remain stopped. Verify the dataset and HA role before starting. A stale or empty primary can overwrite newer replica data. Recheck boot enablement, connectivity and HA after recovery.</p>
+</section>
+</main>
+</div>
+<script>
+async function copyCommand(code) {
+  try {
+    await navigator.clipboard.writeText(code.textContent);
+    return true;
+  } catch {
+    // Local files may lack clipboard access. Leave the command selected on failure.
+    try {
+      const selection = window.getSelection();
+      selection.selectAllChildren(code);
+      if (document.execCommand('copy')) {
+        selection.removeAllRanges();
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+}
+
+for (const code of document.querySelectorAll('pre > code:not(.language-text)')) {
+  const pre = code.parentElement;
+  const sample = document.createElement('div');
+  sample.className = 'sample';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Copy';
+  button.setAttribute('aria-live', 'polite');
+  pre.before(sample);
+  sample.append(button, pre);
+
+  let reset;
+  button.onclick = async () => {
+    const copied = await copyCommand(code);
+    clearTimeout(reset);
+    button.textContent = copied ? 'Copied!' : 'Copy failed — copy manually';
+    button.classList.toggle('copied', copied);
+    reset = setTimeout(() => {
+      button.textContent = 'Copy';
+      button.classList.remove('copied');
+    }, copied ? 2000 : 5000);
+  };
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,40 @@
+[Unit]
+Description=Redis Sentinel instance listening on port ${PORT}
+After=network.target redis-setup-thp.service
+${NETWORK_ONLINE}
+
+[Service]
+Type=forking
+User=redis-sentinel
+Group=redis-sentinel
+UMask=0077
+WorkingDirectory=/opt/redis/sentinel_${PORT}
+RuntimeDirectory=sentinel_${PORT}
+RuntimeDirectoryMode=0750
+PIDFile=/run/sentinel_${PORT}/sentinel.pid
+ExecStart=/usr/local/bin/redis-sentinel /opt/redis/sentinel_${PORT}/sentinel_${PORT}.conf
+ExecStartPost=${READINESS_CHECK}
+TimeoutStartSec=120
+TimeoutStopSec=120
+SendSIGKILL=no
+Restart=on-failure
+StandardOutput=null
+StandardError=null
+
+PrivateTmp=yes
+LimitNOFILE=65535
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+MemoryDenyWriteExecute=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ProtectSystem=strict
+ReadWritePaths=/opt/redis/sentinel_${PORT} /var/log/redis
+
+[Install]
+WantedBy=multi-user.target

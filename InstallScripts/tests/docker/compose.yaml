@@ -1,0 +1,45 @@
+x-run-labels: &run-labels
+  org.redis-setup.redis-test.run: ${TEST_PROJECT:?}
+
+x-node: &node
+  image: ${TEST_IMAGE:?}
+  pull_policy: never
+  labels: *run-labels
+  init: true
+  command: [sleep, infinity]
+
+services:
+  build:
+    <<: *node
+    cpus: 4
+    networks: [build]
+  node1:
+    <<: *node
+    networks:
+      runtime:
+        ipv4_address: ${TEST_SUBNET_PREFIX:?}.11
+  node2:
+    <<: *node
+    networks:
+      runtime:
+        ipv4_address: ${TEST_SUBNET_PREFIX:?}.12
+  node3:
+    <<: *node
+    networks:
+      runtime:
+        ipv4_address: ${TEST_SUBNET_PREFIX:?}.13
+  client:
+    <<: *node
+    networks:
+      runtime:
+        ipv4_address: ${TEST_SUBNET_PREFIX:?}.20
+
+networks:
+  build:
+    labels: *run-labels
+  runtime:
+    labels: *run-labels
+    internal: true
+    ipam:
+      config:
+        - subnet: ${TEST_SUBNET_PREFIX:?}.0/24

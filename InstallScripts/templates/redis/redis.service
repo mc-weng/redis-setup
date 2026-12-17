@@ -1,0 +1,40 @@
+[Unit]
+Description=Redis instance listening on port ${PORT}
+After=network.target redis-setup-thp.service
+${NETWORK_ONLINE}
+
+[Service]
+Type=forking
+User=redis
+Group=redis
+UMask=0077
+WorkingDirectory=/opt/redis/redis_${PORT}
+RuntimeDirectory=redis_${PORT}
+RuntimeDirectoryMode=0750
+PIDFile=/run/redis_${PORT}/redis.pid
+ExecStart=/usr/local/bin/redis-server /opt/redis/redis_${PORT}/redis_${PORT}.conf
+ExecStartPost=${READINESS_CHECK}
+TimeoutStartSec=120
+TimeoutStopSec=120
+SendSIGKILL=no
+Restart=no
+StandardOutput=null
+StandardError=null
+
+PrivateTmp=yes
+LimitNOFILE=65535
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+MemoryDenyWriteExecute=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ProtectSystem=strict
+ReadWritePaths=/opt/redis/redis_${PORT} /var/log/redis
+
+[Install]
+WantedBy=multi-user.target

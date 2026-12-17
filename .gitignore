@@ -1,0 +1,55 @@
+# Local work and test reports
+/.codex-work/
+/.tac/reports/
+
+# Generated configurations, service units and installation state
+/InstallScripts/generated/
+InstallScripts.backup.*/
+.redis-setup/
+.redis-setup-version
+redis_[0-9]*/
+sentinel_[0-9]*/
+redis_[0-9]*.conf
+sentinel_[0-9]*.conf
+redis_[0-9]*.service
+sentinel_[0-9]*.service
+
+# Keep the source templates, exclude copies of live configuration
+redis.conf
+sentinel.conf
+!/InstallScripts/templates/redis/redis.conf
+!/InstallScripts/templates/sentinel/sentinel.conf
+
+# Local credentials, SSH inventory and rotation state
+.env
+.env.*
+!.env.example
+*.pass
+*.acl
+*.key
+*.pem
+.ssh/
+known_hosts
+redis_known_hosts
+ha.json
+inventory.json
+redis-diagnostics.ready
+**/rotation/*.json
+
+# Redis data and runtime files
+*.rdb
+*.aof
+appendonlydir/
+*.pid
+*.log
+*.log.*
+.rediscli_history
+
+# Python and editor artifacts
+__pycache__/
+*.py[cod]
+.venv/
+*.swp
+*~
+.DS_Store
+Thumbs.db
