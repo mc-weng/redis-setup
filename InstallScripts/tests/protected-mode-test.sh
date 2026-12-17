@@ -29,7 +29,9 @@ cleanup() {
         rm -f -- "$directory"/{expected.conf,expected.service,"$name.service","$name.log"} \
             "$directory/state/$name"/{"$name.conf",retained.db} \
             "$directory/state/.redis-setup/$name"/{version,unit.service,pending-start}
-        rmdir -- "$directory/state"/{"$name",".redis-setup/$name",.redis-setup} "$directory/state" "$directory"
+        if [[ -d $directory/state/$name ]]; then rmdir -- "$directory/state/$name"; fi
+        if [[ -d $directory/state/.redis-setup/$name ]]; then rmdir -- "$directory/state/.redis-setup/$name"; fi
+        rmdir -- "$directory/state/.redis-setup" "$directory/state" "$directory"
     done
     if [[ -d $work/lifecycle ]]; then rmdir -- "$work/lifecycle"; fi
     rmdir -- "$work/protected/files" "$work/protected" "$work"
@@ -518,7 +520,7 @@ check_retained_lifecycle() (
     local role=$1 port=$2 fixture=$work/lifecycle/${1}_$2
     local load=loaded active=active
     source <(sed -n '/^# Shared host lifecycle /,/^if \[\[ \${BASH_SOURCE/p' "$project/scripts/install-redis.sh" |
-        sed '$d;s|/usr/local/bin/redis-cli|/bin/bash|g')
+        sed '$d;s|/usr/local/bin/redis-cli|/bin/bash|g;s|/proc/self/mountinfo|"$fixture/mountinfo"|g')
     setup_init() { ROLE=$1; }
     setup_lock() { :; }
     setup_version() { VERSION=8.12.2; MAJOR=8; }
@@ -530,8 +532,11 @@ check_retained_lifecycle() (
     setpriv() { shift 6; "$@"; }
     setup_render() { setup_die 'Retained config was sent to the fresh renderer.'; }
     stat() {
-        if [[ $2 == '%a' ]]; then printf '700\n';
-        else printf '0 755\n'; fi
+        case $2 in
+            '%a') printf '700\n' ;;
+            '%u %a') printf '0 755\n' ;;
+            *) command stat "$@" ;;
+        esac
     }
     systemctl() {
         case $1 in
@@ -594,7 +599,7 @@ check_retained_lifecycle() (
         printf 'A retained %s unexpectedly accepted fresh-only options.\n' "$role" >&2
         exit 1
     fi
-    [[ $output == *'Use only PORT to reinstall a retained instance.'* ]]
+    [[ $output == *"uninstall-$role.sh $port --purge"* ]]
     if (setup_install "$role" "$port" --bind ::) 2>/dev/null; then exit 1; fi
     if [[ $role == redis ]]; then
         if (setup_install redis "$port" 'replicaof another.internal 3001') 2>/dev/null; then exit 1; fi
@@ -641,6 +646,8 @@ check_retained_lifecycle() (
     cmp -- "$fixture/expected.service" "$UNIT"
     grep -Fxq 'synthetic retained data' "$INSTANCE/retained.db"
     grep -Fxq 'synthetic retained log' "$LOG"
+    setup_lifecycle_cleanup
+    trap - EXIT
 
     # Reconcile a managed legacy probe, then replay interrupted metadata publication.
     printf 'bind 127.0.0.1\n' >> "$CONFIG"
@@ -668,6 +675,195 @@ check_retained_lifecycle() (
     sed -i 's/^bind .*/bind redis-primary.internal/' "$CONFIG"
     if (setup_reconcile_readiness "$role" "$port") 2>/dev/null; then exit 1; fi
     printf 'PASS %s managed readiness reconciliation and interrupted replay\n' "$role"
+
+    # Switch back to the real fresh renderer. Only the host boundaries are
+    # simulated. Start with an incorrect upstream, then correct it via purge.
+    source "$project/scripts/gen-redis-settings.sh"
+    setup_init() { ROLE=$1; }
+    setup_lock() { :; }
+    setup_listener_port() { :; }
+    setup_version() { VERSION=8.12.2; MAJOR=8; }
+    setup_service_account() { :; }
+    LOCK=$fixture/lock
+    cp /proc/self/mountinfo "$fixture/mountinfo"
+    local fault='' registration=disabled result=success pid=0 sibling=$STATE_ROOT/${role}_3999
+    local -a old corrected
+    if [[ $role == redis ]]; then
+        old=('replicaof 10.0.0.99 3002' --persistence=rdb)
+        corrected=('replicaof 10.0.0.11 3002' --persistence=rdb)
+    else
+        old=(MyRedisHA 10.0.0.99 3001 --bind 0.0.0.0)
+        corrected=(MyRedisHA 10.0.0.11 3001 --bind 0.0.0.0)
+    fi
+    ss() { if [[ $fault == listener ]]; then echo busy; fi; }
+    systemctl() {
+        case $1 in
+            show)
+                printf 'LoadState=%s\nActiveState=%s\nResult=%s\nMainPID=%s\nControlPID=0\n' "$load" "$active" "$result" "$pid"
+                if [[ $fault == ambiguous ]]; then return 1; fi
+                printf 'ControlGroup=\nDropInPaths=\n'
+                if [[ $load == loaded ]]; then printf 'FragmentPath=%s\nUnitFileState=%s\n' "$UNIT" "$registration"
+                else printf 'FragmentPath=\nUnitFileState=\n'; fi ;;
+            stop)
+                [[ $fault != stop ]] || return 1
+                active=inactive
+                if [[ $fault == survivor ]]; then pid=77; fi
+                if [[ $fault == timeout ]]; then result=timeout active=failed; fi ;;
+            disable) registration=disabled ;;
+            reset-failed) active=inactive result=success ;;
+            daemon-reload)
+                [[ $fault != reload ]] || return 1
+                if [[ -f $UNIT ]]; then load=loaded; else load=not-found; fi ;;
+            start) active=active ;;
+            is-active) [[ $active == active ]] ;;
+            *) return 1 ;;
+        esac
+    }
+    rm() {
+        if [[ $fault == interrupt && ${!#} == "$LOG" ]] ||
+           [[ $fault == finalize && ${!#} == "$META_ROOT/.purge-$NAME.done" ]]; then exit 79; fi
+        command rm "$@"
+    }
+    reject_purge() {
+        if output=$( (setup_uninstall "$role" "$port" --purge) 2>&1); then
+            printf 'Unexpected purge success: %s\n' "$fault" >&2; exit 1
+        fi
+        [[ $output == *"$1"* ]] || { printf 'Expected %s, got %s\n' "$1" "$output" >&2; exit 1; }
+    }
+    fresh_fixture() {
+        setup_install "$role" "$port" "$@"
+        setup_lifecycle_cleanup
+        trap - EXIT
+        [[ $active == active && -f $UNIT ]]
+    }
+    rm -- "$INSTANCE/retained.db" "$CONFIG" "$UNIT" "$LOG" "$META/version" "$META/unit.service"
+    rmdir -- "$INSTANCE" "$META"
+    load=not-found
+    fresh_fixture "${old[@]}"
+    cp "$CONFIG" "$fixture/expected.conf"
+    cp "$UNIT" "$fixture/expected.service"
+    if [[ $role == redis ]]; then printf 'REDIS0011synthetic' > "$INSTANCE/dump_$port.rdb"; fi
+    mkdir "$sibling"
+    printf 'untouched\n' > "$sibling/control"
+    cp "$sibling/control" "$LOG.1"
+    setup_uninstall "$role" "$port"
+    if output=$( (setup_install "$role" "$port" "${corrected[@]}") 2>&1); then exit 1; fi
+    [[ $output == *"Restore: sudo sh ./scripts/install-$role.sh $port"* &&
+       $output == *"uninstall-$role.sh $port --purge"* && $output != *maxmemory* ]]
+    setup_install "$role" "$port"
+    [[ $active == inactive ]]
+    cmp "$CONFIG" "$fixture/expected.conf"
+    setup_lifecycle_cleanup
+    trap - EXIT
+    if [[ $role == redis ]]; then grep -q synthetic "$INSTANCE/dump_$port.rdb"; fi
+
+    for args in '' '0 --purge' '01 --purge' '65536 --purge' "--purge $port" "$port --force" "$port --purge --purge"; do
+        read -ra argv <<< "$args"
+        if (setup_uninstall "$role" "${argv[@]}") 2>/dev/null; then exit 1; fi
+    done
+    ln -s "$sibling/control" "$INSTANCE/unexpected"
+    reject_purge 'Unexpected contents'
+    rm "$INSTANCE/unexpected"
+    mv "$CONFIG" "$fixture/original"
+    ln -s "$fixture/original" "$CONFIG"
+    reject_purge 'Unsafe instance file'
+    rm "$CONFIG"
+    mv "$fixture/original" "$CONFIG"
+    ln "$CONFIG" "$fixture/alias"
+    reject_purge 'hard link'
+    rm "$fixture/alias"
+    if [[ $role == redis ]]; then
+        printf 'not an RDB' > "$INSTANCE/dump_$port.rdb"
+        reject_purge 'Unrecognized Redis snapshot'
+        printf 'REDIS0011synthetic' > "$INSTANCE/dump_$port.rdb"
+    fi
+    sed -i "s/$NAME/${role}_3999/g" "$META/unit.service"
+    reject_purge 'Saved service'
+    cp "$UNIT" "$META/unit.service"
+    printf '9.0.0\n' > "$META/version"
+    reject_purge 'release'
+    printf '8.12.2\n' > "$META/version"
+    printf 'port 3999\n' >> "$CONFIG"
+    reject_purge 'configuration identity'
+    cp "$fixture/expected.conf" "$CONFIG"
+    printf '1 2 0:1 / %s rw - tmpfs tmpfs rw\n' "$CONFIG" > "$fixture/mountinfo"
+    reject_purge 'mount boundaries'
+    cp /proc/self/mountinfo "$fixture/mountinfo"
+    active=active registration=enabled
+    for fault in stop survivor timeout ambiguous; do
+        case $fault in
+            stop) reject_purge 'Could not stop' ;;
+            survivor) reject_purge 'active state or processes' ;;
+            timeout) reject_purge 'stop cleanly' ;;
+            ambiguous) reject_purge 'systemd process state' ;;
+        esac
+        cmp "$UNIT" "$fixture/expected.service"
+        cmp "$CONFIG" "$fixture/expected.conf"
+    done
+    active=failed fault=timeout
+    reject_purge 'stop cleanly'
+    active=active fault=reload
+    reject_purge 'reload failed'
+    [[ ! -e $UNIT && -f $CONFIG && -f $LOG ]]
+    load=not-found active=inactive registration=disabled
+    fault=listener
+    reject_purge 'still in use'
+    fault=''
+    exec 8< "$CONFIG"
+    reject_purge 'still open'
+    exec 8<&-
+    fault=interrupt
+    reject_purge 'incomplete'
+    [[ -f $META_ROOT/.purge-$NAME && ! -e $INSTANCE && -f $LOG ]]
+    if (setup_install "$role" "$port") 2>/dev/null; then exit 1; fi
+    fault=''
+    mv "$META" "$META.moved"
+    reject_purge 'metadata changed'
+    mv "$META.moved" "$META"
+    mv "$META/purge-data" "$fixture/moved"
+    reject_purge 'staged instance'
+    mv "$fixture/moved" "$META/purge-data"
+    printf 'replacement\n' > "$META/purge-data/$NAME.conf"
+    reject_purge 'File changed'
+    grep -Fxq replacement "$META/purge-data/$NAME.conf"
+    rm "$META/purge-data/$NAME.conf"
+    mkdir "$INSTANCE"
+    reject_purge 'Instance changed'
+    rmdir "$INSTANCE"
+    setup_uninstall "$role" "$port" --purge
+    [[ ! -e $INSTANCE && ! -e $META && ! -e $LOG && ! -e $UNIT ]]
+    fresh_fixture "${corrected[@]}"
+    if [[ $role == redis ]]; then
+        grep -Fxq 'replicaof 10.0.0.11 3002' "$CONFIG"
+        [[ ! -e $INSTANCE/dump_$port.rdb ]]
+    else
+        grep -Fxq 'sentinel monitor MyRedisHA 10.0.0.11 3001 2' "$CONFIG"
+    fi
+    registration=enabled
+    setup_uninstall "$role" "$port" --purge
+    [[ $registration == disabled && ! -e $UNIT && ! -e $META && ! -e $LOG ]]
+    fresh_fixture "${old[@]}"
+    setup_uninstall "$role" "$port"
+    fault=finalize
+    reject_purge 'incomplete'
+    [[ ! -e $META && -f $META_ROOT/.purge-$NAME.done ]]
+    if (setup_install "$role" "$port" "${old[@]}") 2>/dev/null; then exit 1; fi
+    fault=''
+    setup_uninstall "$role" "$port" --purge
+    local major
+    setup_version() { MAJOR=$major VERSION=$major.0.0; }
+    for major in 5 6 7; do
+        if [[ $role == redis && $major != 7 ]]; then fresh_fixture "${corrected[0]}"
+        else fresh_fixture "${corrected[@]}"; fi
+        setup_uninstall "$role" "$port"
+        setup_uninstall "$role" "$port" --purge
+        [[ ! -e $META && ! -e $INSTANCE && ! -e $LOG ]]
+    done
+    cmp "$sibling/control" "$LOG.1"
+    grep -Fxq untouched "$LOG.1"
+    rm "$sibling/control" "$LOG.1" "$fixture/mountinfo"
+    rmdir "$sibling"
+    printf 'PASS %s registered and retained purge, interruption, refusal and corrected fresh install\n' "$role"
 )
 
 check_retained_lifecycle redis 3001

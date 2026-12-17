@@ -37,7 +37,7 @@ Use IPv4 or IPv6 literals for `--bind`. Replicas accept an IP or hostname with `
 | [Refresh scripts](InstallScripts/README.md#2-copy-the-installation-files) | Follow Steps 2 and 4. Pause maintenance and credential changes before replacing the tree. Re-enter `/opt/InstallScripts` in each shell afterward. |
 | [Check HA](InstallScripts/README.md#post-installation-ha-check) | `test-ha.sh` requires three distinct private or loopback IPv4 addresses, Redis 7.2.17 or 8.12.2 on port `3001`, Sentinel on `30001` and quorum two. It is read-only unless you pass `--write-test`. |
 | [Rotate credentials or migrate to ACLs](PasswordRotation/README.md) | For managed Redis 7/8 deployments on three distinct private IPv4 addresses, keep `PasswordRotation/` and `InstallScripts/` together on one trusted Linux controller with Bash, Python 3.9+ and OpenSSH. |
-| [Uninstall or restore](InstallScripts/README.md#uninstallation-and-restoration) | Uninstalling retains data, credentials and configuration. Restored services stay stopped until you verify the dataset and role and start them. |
+| [Uninstall, restore or start fresh](InstallScripts/README.md#uninstallation-and-restoration) | Ordinary uninstall retains configuration, credentials and data. Restore by port, verify the role and start manually. Use `--purge` only to permanently remove the instance before a fresh installation. |
 
 Both management tools require matching numeric IPv4 addresses throughout the topology. Do not use them for hostname, IPv6 or mixed deployments. Check the [rotation prerequisites](PasswordRotation/README.md) before any credential change.
 

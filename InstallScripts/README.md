@@ -428,13 +428,21 @@ sudo sh ./scripts/gen-sentinel-settings.sh 30001 MyRedisHA 127.0.0.1 3001 --bind
 
 ## Uninstallation and restoration
 
-During maintenance, unregister the services on the intended VM. Both uninstallers take only the listener `PORT`. This retains accounts, data, credentials, configuration, Sentinel state and logs.
+### 1. Uninstall and retain state
+
+On the intended VM, choose one command. Ordinary uninstall stops and unregisters the service. It keeps configuration, installed credentials, logs, Redis application data and Sentinel monitoring and failover state.
 
 ~~~bash
 cd -P /opt/InstallScripts &&
-sudo sh ./scripts/uninstall-sentinel.sh 30001 &&
 sudo sh ./scripts/uninstall-redis.sh 3001
 ~~~
+
+~~~bash
+cd -P /opt/InstallScripts &&
+sudo sh ./scripts/uninstall-sentinel.sh 30001
+~~~
+
+### 2. Restore retained state
 
 Restore the same release and service identities using the original listener port. The installer reuses the retained configuration, credentials and data. It does not apply fresh defaults or recalculate memory.
 
@@ -448,8 +456,53 @@ Optional values must match the saved configuration. Omit the prefix unless verif
 
 ~~~bash
 cd -P /opt/InstallScripts &&
-sudo sh ./scripts/install-redis.sh 3001 &&
+sudo sh ./scripts/install-redis.sh 3001
+~~~
+
+~~~bash
+cd -P /opt/InstallScripts &&
 sudo sh ./scripts/install-sentinel.sh 30001
 ~~~
 
-Restored services remain stopped. Verify the dataset and HA role before starting. A stale or empty primary can overwrite newer replica data. Recheck boot enablement, connectivity and HA after recovery.
+**Restored services remain stopped.** Verify the dataset, monitored primary and HA role before starting the restored service. A stale or empty primary can overwrite newer replica data.
+
+~~~bash
+sudo systemctl start redis_3001.service
+~~~
+
+~~~bash
+sudo systemctl start sentinel_30001.service
+~~~
+
+Recheck boot enablement, connectivity and HA after recovery.
+
+### 3. Permanently remove and install fresh
+
+Use `--purge` directly on a registered or previously uninstalled instance with the same Redis release. It removes the instance configuration, installed credentials and active log. Shared accounts, external password files and rotated log archives remain.
+
+If the installer rejects fresh settings, restore by port or purge first. Purge stops if it cannot verify ownership or finds unexpected files. Resolve the reported problem before retrying the same purge command.
+
+**Redis purge permanently deletes the selected instance's application data.** Verify the port and role first.
+
+~~~bash
+cd -P /opt/InstallScripts &&
+sudo sh ./scripts/uninstall-redis.sh 3001 --purge
+~~~
+
+After successful removal, use the fresh primary or replica command in Step 6 with the intended settings.
+
+**Sentinel purge permanently deletes the selected instance's monitoring and failover state.** To correct a wrong primary address, purge only the affected Sentinel.
+
+~~~bash
+cd -P /opt/InstallScripts &&
+sudo sh ./scripts/uninstall-sentinel.sh 30001 --purge
+~~~
+
+After successful removal, verify the current primary and connectivity. Repeat Step 7 with the correct address and authentication settings. This example assumes an isolated private network without authentication.
+
+~~~bash
+cd -P /opt/InstallScripts &&
+sudo sh ./scripts/install-sentinel.sh 30001 MyRedisHA 10.0.0.11 3001 --bind 0.0.0.0
+~~~
+
+Fresh services start automatically. Recheck boot enablement and use Step 10 to verify replication, the monitored primary and quorum.
