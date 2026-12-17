@@ -243,9 +243,9 @@ sudo sh ./scripts/install-sentinel.sh 30001 MyRedisHA 10.0.0.11 3001 --bind 10.0
 <h3 id="9-configure-log-rotation">9. Configure log rotation</h3>
 <p>If no existing rule covers these logs, install the bundled rule once. Confirm that the host includes the trusted <code>/etc/logrotate.d</code> directory and runs logrotate by timer or cron. If the destination exists, inspect it instead of overwriting it.</p>
 <pre tabindex="0"><code>cd -P /opt/InstallScripts &amp;&amp;
-sudo test ! -e /etc/logrotate.d/redis-setup &amp;&amp;
-sudo test ! -L /etc/logrotate.d/redis-setup &amp;&amp;
-sudo install -T -o root -g root -m 0644 -- ./templates/logrotate/logrotate.conf /etc/logrotate.d/redis-setup</code></pre>
+sudo test ! -e /etc/logrotate.d/redis &amp;&amp;
+sudo test ! -L /etc/logrotate.d/redis &amp;&amp;
+sudo install -T -o root -g root -m 0644 -- ./templates/logrotate/logrotate.conf /etc/logrotate.d/redis</code></pre>
 <p>After rotation, confirm both services continue writing under <code>/var/log/redis</code>.</p>
 <h3 id="10-verify-installation">10. Verify installation</h3>
 <p>On each VM, expect two <code>active</code> lines.</p>
