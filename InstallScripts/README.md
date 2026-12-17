@@ -52,16 +52,18 @@ sh ./scripts/build.sh 8.12.2 --skip-tests
 
 ### 4. Prepare or Refresh Installation Scripts
 
-On the VM, run as your normal login user:
+Copying a reviewed release into `$HOME/InstallScripts` leaves `/opt/InstallScripts` unchanged until you run this step. For a scripts-only refresh, follow Steps 2 and 4 only.
+
+Before refreshing, pause all build, installation, removal, configuration generation, refresh, rotation and migration operations. Wait for them to finish and leave the old directory in every shell. Running Redis and Sentinel services may remain active.
+
+Run as your normal login user.
 
 ~~~bash
 cd -P "$HOME/InstallScripts" &&
 sh ./scripts/prepare.sh
 ~~~
 
-This prepares or refreshes `/opt/InstallScripts` and automatically backs up existing installation scripts.
-
-Before refreshing, pause all build, installation, removal, configuration generation, refresh, rotation and migration operations. Running Redis and Sentinel services may remain active.
+Each successful refresh keeps the preceding workspace in `/opt/InstallScripts.backup/previous`. After `Ready`, run `cd -P /opt/InstallScripts` in each maintenance shell. See Troubleshooting for exceptions and recovery.
 
 Expected output:
 
@@ -387,7 +389,11 @@ For password-protected probes add `--askpass` to each Redis 8.12.2 CLI command. 
 - **Authentication failed** — check the username, password and permission to run `PING`.
 - **Protected mode rejected the connection** — verify authentication and the private listener configuration. Keep network restrictions in place.
 
-**Interrupted preparation.** Keep operations paused and leave the old directory in every shell. Inspect the printed staging path and `/opt/InstallScripts` before retrying. Restore that run’s `previous` directory only if the destination is absent, including no dangling link. Never overwrite a backup or change permissions recursively. If the state is unclear, stop and investigate. Run `cd -P /opt/InstallScripts` in each session before resuming work.
+**Backup retention.** The helper stages files in `/opt/InstallScripts.backup/pending/new`. It exchanges directories atomically when supported. Otherwise it moves the active tree to `pending/rollback` before publishing the new one. It checks both directory identities before rotating `previous`. Only a standard superseded backup is removed. Extra files such as `generated/` or unusual file permissions cause the helper to preserve that tree under `/opt/InstallScripts.backup.XXXXXXXX/previous`. Legacy backups with random names are left alone. Treat these copies as private and review them separately.
+
+**Interrupted preparation.** Keep maintenance paused and leave the old directory in all shells. The helper attempts to restore `pending/rollback` if publication failed with the destination absent. Inspect `/opt/InstallScripts` and the root-only `/opt/InstallScripts.backup`. If the original deployment is intact and `pending` is gone, correct the error and repeat Step 4.
+
+**If `pending` remains**, another run will stop. Have an administrator compare the trees with the reviewed releases. After an exchange, `pending/new` can be the former live tree. `pending/expired` can hold the older backup or part of it. Restore a verified intact tree only if the destination is absent, including no dangling link. Never overwrite a workspace or backup. Once the active tree and backup are accounted for, move any remaining `pending` directory intact to a separate root-private recovery location before retrying. If the state is unclear, stop and investigate.
 
 | Symptom | Likely cause | Action |
 |---|---|---|

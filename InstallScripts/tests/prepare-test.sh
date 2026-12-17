@@ -81,51 +81,152 @@ grep -q 'mounted installation' "$HOME/log"
 cp "$HOME/original" "$helper"
 echo 'PASS invocation, input types, links, parents, destination, lock and mount checks'
 
+state=$dest.backup
+previous=$state/previous
+pending=$state/pending
+inode() { sudo stat -c '%d:%i' "$1"; }
+clean() { sudo test ! -e "$pending"; }
+sudo ln -s /nonexistent "$state"
+reject
+sudo unlink "$state"
+sudo mkdir -m 700 "$state"
+reject
+sudo rmdir "$state"
 run
 grep -Fx "Ready: $dest" "$HOME/out"
 check_tree
-sudo touch "$dest/stale" "$dest/scripts/test-ha.sh" "$dest/templates/redis/redis_v7.conf" "$dest/templates/redis/redis_v8.conf"
+clean
+sudo test ! -e "$previous"
+[[ $(stat -c %a "$state") == 700 ]]
+first=$(inode "$dest")
+echo '# B' >> scripts/optimize_os.sh
+run
+[[ $(backup) == "$previous" && $(inode "$previous") == "$first" ]]
+check_tree
+for revision in C D E; do
+    last=$(inode "$dest")
+    cp scripts/optimize_os.sh "$HOME/last"
+    echo "# $revision" >> scripts/optimize_os.sh
+    run
+    check_tree
+    clean
+    [[ $(inode "$previous") == "$last" ]]
+    sudo cmp "$HOME/last" "$previous/scripts/optimize_os.sh"
+    [[ $(sudo find "$root" -name 'InstallScripts.backup*' -printf x) == x ]]
+done
+echo 'PASS fresh and repeated publication, exact files, permissions and one preceding release'
+
+# A legacy slot and non-release contents must survive rotation.
+legacy=$dest.backup.ABCDEFGH
+sudo mkdir -m 700 "$legacy"
+sudo touch "$legacy/keep" "$dest/stale" "$dest/scripts/test-ha.sh" "$dest/templates/redis/redis_v7.conf"
 sudo mkdir "$dest/generated"
 sudo touch "$dest/generated/private"
-echo '# refresh' >> scripts/optimize_os.sh
+sudo ln -s "$HOME/last" "$dest/foreign"
 run
-first=$(backup)
-[[ $first == "$dest".backup.????????/previous && $(stat -c %a "${first%/*}") == 700 ]]
-sudo test -f "$first/stale"
-[[ ! -e $dest/scripts/test-ha.sh && ! -e $dest/templates/redis/redis_v7.conf && ! -e $dest/templates/redis/redis_v8.conf ]]
-sudo test -f "$first/generated/private"
+sudo test -f "$previous/stale"
 check_tree
 run
-second=$(backup)
-[[ $second != "$first" ]]
-sudo test -d "$second"
-sudo test -f "$first/stale"
-[[ ! -e $dest/scripts/test-ha.sh && ! -e $dest/templates/redis/redis_v7.conf && ! -e $dest/templates/redis/redis_v8.conf ]]
+archive=$(sed -n 's/^Preserved nonstandard backup: //p' "$HOME/log")
+[[ $archive == "$dest".backup.????????/previous ]]
+sudo test -f "$archive/generated/private"
+sudo test -L "$archive/foreign"
+sudo test -f "$legacy/keep"
 check_tree
-echo 'PASS fresh, repeated refresh, private backups, exact files, permissions and bytes'
+echo 'PASS legacy, generated and unrelated contents preserved outside rotation'
 
-# Inject failures into the isolated copy at each directory move boundary.
-original=$(stat -c %i "$dest")
+original=$(inode "$dest")
+prior=$(inode "$previous")
+unchanged() {
+    [[ $(inode "$dest") == "$original" && $(inode "$previous") == "$prior" ]]
+    clean
+}
+chmod 000 scripts/install-redis.sh
+reject
+chmod 644 scripts/install-redis.sh
+unchanged
+sudo mv "$dest/scripts/install-redis.sh" "$legacy/original"
+reject
+sudo ln -s "$legacy/original" "$dest/scripts/install-redis.sh"
+reject
+sudo unlink "$dest/scripts/install-redis.sh"
+sudo mv "$legacy/original" "$dest/scripts/install-redis.sh"
+unchanged
+sudo chmod 777 "$state"
+reject
+sudo chmod 700 "$state"
+sudo mv "$previous" "$legacy/safe"
+sudo ln -s "$legacy/safe" "$previous"
+reject
+sudo unlink "$previous"
+sudo mv "$legacy/safe" "$previous"
+unchanged
+printf '1 2 3 / %s/scripts rw - tmpfs tmpfs rw\n' "$previous" > "$HOME/mounts"
+sed 's|/proc/self/mountinfo|"$HOME/mounts"|' "$HOME/original" > "$helper"
+reject
+unchanged
+echo 'PASS unreadable source, damaged deployment, unsafe state, symlink backup and nested backup mount rejection'
+
+# Force the portable path even on hosts with coreutils exchange.
+sed '/if mv --help/c\    if false; then' "$HOME/original" > "$HOME/portable"
 fault() {
-    sed "$1" "$HOME/original" > "$helper"
+    sed "$1" "${2:-$HOME/portable}" > "$helper"
     reject
     grep -q 'Keep operations paused' "$HOME/log"
 }
+fault '/^sudo mkdir -m 0755/c\    exit 1'
+unchanged
+fault '/^sudo install -d/i\sudo mkdir "$new/scripts"; exit 1'
+unchanged
 fault '/^    sudo cmp/i\    sudo truncate -s 0 "$new/$file"'
-[[ $(stat -c %i "$dest") == "$original" ]]
-fault '/^    sudo mv -Tn "$dest"/c\    :'
-[[ $(stat -c %i "$dest") == "$original" ]]
+unchanged
+fault '/^    sudo install -T/c\    cat "$file" > /dev/full'
+grep -q 'No space left' "$HOME/log"
+unchanged
+fault '/^        move_tree "$dest"/c\        exit 1'
+unchanged
 for action in 'exit 1' 'kill -TERM $$' ':'; do
-    fault "/^sudo mv -Tn/c\\$action"
+    fault "/^        move_tree \"\$new\" \"\$dest\"/c\\        $action"
     grep -q 'Restored previous' "$HOME/log"
-    [[ $(stat -c %i "$dest") == "$original" ]]
+    unchanged
 done
-fault '/^sudo mv -Tn/i\sudo ln -s /nonexistent "$dest"'
-[[ -L $dest && $(backup) == "$dest".backup.????????/previous && $(sudo stat -c %i "$(backup)") == "$original" ]]
-sudo unlink "$dest"
-sudo mv -Tn "$(backup)" "$dest"
-fault '/^sudo mv -Tn/a\kill -TERM $$'
-[[ $(stat -c %i "$dest") != "$original" && $(sudo stat -c %i "$(backup)") == "$original" ]]
+echo 'PASS staged corruption, ENOSPC, failed publication and TERM rollback'
+
+# Simulate a collision, then SIGKILL in the two-move gap. Recovery is manual.
+for action in 'sudo ln -s /nonexistent "$dest"' 'kill -KILL $$'; do
+    sed "/^        move_tree \"\$new\" \"\$dest\"/c\\        $action" "$HOME/portable" > "$helper"
+    reject
+    [[ $(inode "$pending/rollback") == "$original" && $(inode "$previous") == "$prior" ]]
+    if [[ -L $dest ]]; then sudo unlink "$dest"; fi
+    cp "$HOME/original" "$helper"
+    reject
+    sudo mv -T "$pending/rollback" "$dest"
+    sudo mv -T "$pending" "$legacy/recovered-$RANDOM"
+    unchanged
+done
+echo 'PASS collision and hard interruption preserve both deployments and block retry'
+
+# After publication the original live tree must survive, including after exchange.
+fault '/^    if \[ -n "$prior_id" \]; then/i\    kill -TERM $$' "$HOME/original"
+old=$pending/rollback
+if sudo test ! -d "$old"; then old=$pending/new; fi
+[[ $(inode "$old") == "$original" && $(inode "$previous") == "$prior" ]]
+check_tree
+cp "$HOME/original" "$helper"
+reject
+sudo mv -T "$pending" "$legacy/after-publish"
+original=$(inode "$dest")
+fault '/^    move_tree "$rollback" "$previous"/c\    exit 1'
+[[ $(inode "$pending/expired") == "$prior" && $(inode "$pending/rollback") == "$original" ]]
+check_tree
+sudo mv -T "$pending/rollback" "$previous"
+sudo mv -T "$pending" "$legacy/rotation"
+prior=$(inode "$previous")
+original=$(inode "$dest")
+fault '/^        remove_release "$expired"/c\        exit 1'
+[[ $(inode "$pending/expired") == "$prior" && $(inode "$previous") == "$original" ]]
+cp "$HOME/original" "$helper"
+reject
 check_tree
 [[ ! -e $HOME/built ]]
-echo 'PASS staging failure, skipped moves, rollback, destination collision, signals and build isolation'
+echo 'PASS post-publication interruption, rotation failure, cleanup failure and build isolation'
